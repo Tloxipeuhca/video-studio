@@ -152,6 +152,7 @@ def test_failed_platform_keeps_previous_values(project, monkeypatch):
     def broken(*args, **kwargs):
         raise RuntimeError("down")
     monkeypatch.setattr(collect, "youtube_collect", broken)
+    monkeypatch.setattr(collect, "youtube_account", lambda svc=None: pytest.fail("YouTube is down"))
     monkeypatch.setattr(collect, "tiktok_collect", lambda: [])
     monkeypatch.setattr(collect, "tiktok_account", lambda: {"followers": 1, "following": 0, "likes": 0, "videos": 0})
     state = collect.collect(history=False)
@@ -364,7 +365,8 @@ class FakeAnalytics:
                 "video": (["video", "views", "averageViewPercentage"], [["yt1", 100, 72.5]]),
                 "elapsedVideoTimeRatio": (["elapsedVideoTimeRatio", "audienceWatchRatio"], [[0.01, 1.1], [1.0, 0.4]]),
                 "insightTrafficSourceType": (["insightTrafficSourceType", "views"], [["SHORTS", 90]]),
-                "country": (["country", "views"], [["FR", 50]])}
+                "country": (["country", "views"], [["FR", 50]]),
+                "ageGroup,gender": (["ageGroup", "gender", "viewerPercentage"], [["age25-34", "male", 60.0]])}
             names, rows = tables[kw["dimensions"]]
             return {"columnHeaders": [{"name": n} for n in names], "rows": [list(r) for r in rows]}
         return Resource(query=query)
@@ -378,6 +380,7 @@ def test_analytics(project):
                                                                  "endRatio": 0.4}
     detail = app.analytics("yt1")
     assert detail["endRatio"] == 0.4 and detail["sources"][0]["insightTrafficSourceType"] == "SHORTS"
+    assert detail["viewers"] == [{"ageGroup": "age25-34", "gender": "male", "viewerPercentage": 60.0}]
     count = len(fake.queries)
     app.analytics("yt1")
     assert len(fake.queries) == count  # cached
@@ -504,3 +507,97 @@ def test_version_needs_sign_in(web):
     assert web("/api/version")[0] == 403
     status, body, _ = web("/api/version", SIGNED)
     assert status == 200 and json.loads(body)["started"]
+
+
+def test_shared_link_has_no_tracking():
+    url = "https://www.tiktok.com/@someone/video/123?utm_campaign=tt4d_open_api&utm_source=clientkey"
+    assert collect.clean_url(url) == "https://www.tiktok.com/@someone/video/123"
+    assert collect.clean_url(None) is None
+
+
+# ------------------------------------------------------------------ subscribers
+class FakeChannel:
+    def channels(self):
+        return Resource(list=lambda **kw: {"items": [{"statistics": {
+            "subscriberCount": "12", "videoCount": "3", "viewCount": "2100", "hiddenSubscriberCount": False}}]})
+
+
+def test_youtube_subscribers_with_their_change(project, monkeypatch):
+    counters = collect.youtube_account(FakeChannel())
+    assert counters == {"followers": 12, "videos": 3, "views": 2100}
+    history = [{"ts": "2026-11-28T10:00:00+00:00", "platform": "youtube", "id": "@account", "followers": 7}]
+    state = collect.read_json(collect.STATS / "latest.json") | {
+        "collected_at": "2026-11-29T11:00:00+00:00", "accounts": {"youtube": counters}}
+    history.append({"ts": state["collected_at"], "platform": "youtube", "id": "@account"} | counters)
+    data = studio.build_dashboard(state, history, collect.local_videos(), NOW)
+    assert data["accounts"]["youtube"]["followers"] == 12 and data["accounts"]["youtube"]["delta24"] == 5
+    page = __import__("render").render(state | {"comments": []}, history)
+    assert "YouTube subscribers" in page and ">12<" in page and "following" not in page
+
+
+# --------------------------------------------------------------------- audience
+class FakeAudience:
+    def reports(self):
+        def query(**kw):
+            if kw["dimensions"] == "ageGroup,gender":
+                raise RuntimeError("An internal error has occurred.")  # one report refused
+            tables = {
+                "day": (["day", "views", "subscribersGained", "subscribersLost"],
+                        [["2026-11-26", 90, 0, 0], ["2026-11-25", 8, 1, 0]]),
+                "video": (["video", "subscribersGained", "views"], [["yt1", 2, 90], ["zz", 0, 5]]),
+                "country": (["country", "views", "subscribersGained"], [["FR", 50, 1]])}
+            names, rows = tables[kw["dimensions"]]
+            return {"columnHeaders": [{"name": n} for n in names], "rows": rows}
+        return Resource(query=query)
+
+
+def test_audience(project):
+    yt = FakeYouTube()
+    yt.subscriptions = lambda: Resource(list=lambda **kw: {"items": [{"subscriberSnippet": {"title": "Ana"}}]})
+    result = studio.Studio(lambda: yt, analytics_factory=FakeAudience).audience()
+    assert result["available"] and result["until"] == "2026-11-26"
+    assert [d["day"] for d in result["changes"]] == ["2026-11-25"]
+    assert result["videos"] == [{"title": "Shark", "gained": 2}]
+    assert result["countries"][0]["country"] == "FR" and result["names"] == ["Ana"]
+    assert result["viewers"] is None  # the refused report does not hide the others
+
+
+def test_follower_history(project):
+    state = collect.read_json(collect.STATS / "latest.json") | {"accounts": {"tiktok": {"followers": 4}}}
+    history = [{"ts": f"2026-11-2{d}T10:00:00+00:00", "platform": "tiktok", "id": "@account", "followers": n}
+               for d, n in ((7, 1), (8, 4))]
+    account = studio.build_dashboard(state, history, collect.local_videos(), NOW)["accounts"]["tiktok"]
+    assert account["history"] == [1, 4] and account["since"].startswith("2026-11-27")
+
+
+# ----------------------------------------------------------- figures per video
+def test_tiktok_length_reaches_the_page(project, monkeypatch):
+    import tiktok
+    monkeypatch.setattr(tiktok, "api", lambda path, body=None: {"videos": [
+        {"id": 7, "title": "Be a hero", "create_time": 1795000000, "share_url": "https://t/7?utm_source=k",
+         "view_count": 5, "duration": 23, "width": 1080, "height": 1920}], "has_more": False})
+    [video] = collect.tiktok_collect()
+    assert video["duration"] == 23 and video["ratio"] == 0.5625 and video["url"] == "https://t/7"
+    state = collect.read_json(collect.STATS / "latest.json")
+    state["videos"].append(video | {"folder": project.name})
+    data = studio.build_dashboard(state, [], collect.local_videos(), NOW)
+    row = next(r for r in data["videos"][0]["platforms"] if r["platform"] == "tiktok")
+    assert row["duration"] == 23
+
+
+def test_failed_call_keeps_the_subscribers(project, monkeypatch):
+    class Refused(Exception):
+        resp = type("Resp", (), {"status": 500})()
+        reason = "Internal error encountered."
+
+    def broken(*args, **kwargs):
+        raise Refused("<HttpError 500 when requesting https://example.com/very/long/url>")
+    state = collect.read_json(collect.STATS / "latest.json") | {"accounts": {"youtube": {"followers": 2}}}
+    collect.write_state(state)
+    monkeypatch.setattr(collect, "youtube_collect", broken)
+    monkeypatch.setattr(collect, "tiktok_collect", lambda: [])
+    monkeypatch.setattr(collect, "tiktok_account", lambda: {"followers": 1, "following": 0, "likes": 0, "videos": 0})
+    result = collect.collect()
+    assert result["errors"] == ["YouTube: HTTP 500: Internal error encountered."]
+    assert result["accounts"]["youtube"] == {"followers": 2, "stale": True}
+    assert [line["platform"] for line in collect.load_history()] == ["tiktok"]

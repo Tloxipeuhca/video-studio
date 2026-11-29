@@ -75,10 +75,12 @@ def render(state: dict, history: list[dict]) -> str:
                      f'{" · " + fmt_delta(d24) + " in 24 h" if d24 else ""}</div></div>')
     for plat, acc in state.get("accounts", {}).items():
         d24 = delta_24h(series(history, plat, ACCOUNT_ID), "followers")
-        tiles.append(f'<div class="tile"><div class="label">{PLATFORM[plat]} followers</div>'
+        youtube = plat == "youtube"  # YouTube: subscribers, and no "following" or account likes
+        likes = "" if youtube else f'following {fmt(acc["following"])} · {fmt(acc["likes"])} likes in total · '
+        tiles.append(f'<div class="tile"><div class="label">{PLATFORM[plat]} '
+                     f'{"subscribers" if youtube else "followers"}</div>'
                      f'<div class="value">{fmt(acc["followers"])}</div>'
-                     f'<div class="sub">following {fmt(acc["following"])} · {fmt(acc["likes"])} likes in total · '
-                     f'{fmt(acc["videos"])} public video(s)'
+                     f'<div class="sub">{likes}{fmt(acc["videos"])} public video(s)'
                      f'{" · " + fmt_delta(d24) + " in 24 h" if d24 else ""}</div></div>')
     todo = [c for c in comments if not c["answered"]]
     tiles.append(f'<div class="tile"><div class="label">YouTube comments to answer</div>'

@@ -100,7 +100,8 @@ function sparkline(values) {
   const points = values.map((v, i) =>
     `${(i * w / (values.length - 1)).toFixed(1)},${(h - 2 - (v - lo) / span * (h - 4)).toFixed(1)}`).join(" ");
   const svg = document.createElementNS(ns, "svg");
-  for (const [k, v] of Object.entries({ viewBox: `0 0 ${w} ${h}`, width: w, height: h, class: "spark", "aria-label": "views trend" })) {
+  for (const [k, v] of Object.entries({ viewBox: `0 0 ${w} ${h}`, width: w, height: h, class: "spark", "aria-label": "views trend",
+    preserveAspectRatio: "none" })) {
     svg.setAttribute(k, v);
   }
   const line = document.createElementNS(ns, "polyline");
@@ -116,8 +117,271 @@ function tile(label, value, ...sub) {
     el("div", { class: "value" }, value), el("div", { class: "muted" }, ...sub));
 }
 
+// counter of the top of the page: on phones the small ones only keep their 24-hour change
+function counter(label, value, base, change) {
+  return tile(label, value, el("span", { class: "base" }, base),
+    change ? el("span", { class: "change" }, el("span", { class: "base" }, " · "), delta(change), " in\u00a024\u00a0h") : null);
+}
+
+// -------------------------------------------------------- details of the tiles
+// Shown while the mouse is over a tile, or after a tap or Enter on it.
+let tip = null; // { key, anchor, build } of the details shown
+const tipBox = el("div", { id: "tip", role: "tooltip", hidden: true });
+let tipTimer = null;
+
+function placeTip() {
+  const r = tip.anchor.getBoundingClientRect();
+  const screen = document.documentElement.clientWidth;
+  const width = Math.min(380, screen - 20);
+  tipBox.style.width = `${width}px`;
+  tipBox.style.left = `${Math.max(10, Math.min(r.left, screen - width - 10)) + window.scrollX}px`;
+  const height = tipBox.offsetHeight;
+  const above = r.bottom + 6 + height > window.innerHeight && r.top - 6 - height > 0;
+  tipBox.style.top = `${(above ? r.top - 6 - height : r.bottom + 6) + window.scrollY}px`;
+}
+
+function fillTip() {
+  const [head, ...rest] = [tip.build()].flat(Infinity).filter(Boolean);
+  tipBox.replaceChildren(head, el("div", { class: "tipbody" }, rest));
+  placeTip();
+}
+
+function showTip(next) {
+  clearTimeout(tipTimer);
+  tip?.anchor.removeAttribute("aria-describedby");
+  tip = next;
+  tip.anchor.setAttribute("aria-describedby", "tip");
+  tipBox.hidden = false;
+  fillTip();
+}
+
+function hideTip() {
+  clearTimeout(tipTimer);
+  tip?.anchor.removeAttribute("aria-describedby");
+  tip = null;
+  tipBox.hidden = true;
+}
+
+const hideSoon = () => { clearTimeout(tipTimer); tipTimer = setTimeout(hideTip, 250); }; // time to reach the box
+
+// hoverOnly: the element already does something when clicked (the platform name copies the link)
+function detailed(node, key, build, { hoverOnly = false, delay = 0 } = {}) {
+  const mine = { key, anchor: node, build };
+  node.classList.add("detailed");
+  node.tabIndex = 0;
+  node.addEventListener("pointerenter", (e) => {
+    if (e.pointerType !== "mouse") return;
+    clearTimeout(tipTimer);
+    if (delay) tipTimer = setTimeout(() => showTip(mine), delay); // crossing a list opens nothing
+    else showTip(mine);
+  });
+  node.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hideSoon(); });
+  let keyboard = false; // leaving the tile closes only what the keyboard opened: a tap must stay
+  node.addEventListener("focus", () => { if (node.matches(":focus-visible")) { keyboard = true; showTip(mine); } });
+  node.addEventListener("blur", () => { if (keyboard) hideSoon(); keyboard = false; });
+  if (!hoverOnly) {
+    node.addEventListener("click", (e) => { // touch: a second tap closes
+      if (e.pointerType !== "mouse" && tip?.key === key) hideTip();
+      else showTip(mine);
+    });
+    node.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showTip(mine); } });
+  }
+  if (tip?.key === key) queueMicrotask(() => showTip(mine)); // the page was redrawn while it was open
+  return node;
+}
+
+let audience = null; // YouTube audience, read when first asked for
+let audienceAsked = 0;
+
+function withAudience(content) {
+  if (Date.now() - audienceAsked > 600000 || (audience && !audience.available && Date.now() - audienceAsked > 60000)) {
+    audienceAsked = Date.now();
+    api("/api/youtube/audience").then((result) => { audience = result; if (tip) fillTip(); })
+      .catch((e) => { audience = { available: false, reason: e.message }; if (tip) fillTip(); });
+  }
+  if (!audience) return el("p", { class: "muted" }, "Loading…");
+  if (!audience.available) return el("p", { class: "muted" }, audience.reason);
+  return [content(audience), el("p", { class: "muted" },
+    audience.until ? `YouTube Analytics, data up to ${when(audience.until)}.` : "YouTube Analytics has no data yet.")];
+}
+
+const heading = (text) => el("h4", {}, text);
+const nothing = (text) => el("p", { class: "muted" }, text);
+const countryName = (code) => (/^[A-Z]{2}$/.test(code) ? new Intl.DisplayNames(["en"], { type: "region" }).of(code) : code);
+
+// coloured title of the details: the colour tells the platform
+function tipHead(title, subtitle, platform) {
+  return el("div", { class: `tiphead ${platform}` }, el("strong", {}, title), subtitle ? el("span", {}, subtitle) : null);
+}
+
+// the main figures, in large: [label, value, note]
+function keys(items) {
+  return el("div", { class: "keys" }, items.map(([label, value, note]) => el("div", { class: "key" },
+    el("span", { class: "keylabel" }, label), el("strong", {}, value), note ? el("span", { class: "keynote" }, note) : null)));
+}
+
+function bar(share, series) {
+  const fill = el("span", { class: `fill ${series}` });
+  fill.style.width = `${Math.max(share * 100, share > 0 ? 1.5 : 0)}%`; // set by script: allowed by the page policy
+  return el("span", { class: "track" }, fill);
+}
+
+// one value per line, with a bar proportional to the largest one: [label, value, text]
+function bars(items) {
+  const largest = Math.max(...items.map(([, value]) => value), 1);
+  return el("div", { class: "bars" }, items.map(([label, value, text]) => el("div", { class: "barline" },
+    el("span", { class: "barlabel" }, label), bar(value / largest, "s3"), el("strong", {}, text))));
+}
+
+// rows of YouTube Analytics (ageGroup, gender, viewerPercentage): one bar per age and gender
+function ageBars(rows) {
+  if (rows === null || rows === undefined) return nothing("Age and gender not available.");
+  const shown = rows.filter((r) => r.viewerPercentage > 0);
+  if (!shown.length) return nothing("Not enough viewers yet for YouTube to give ages and genders.");
+  const genders = [["male", "Men", "s1"], ["female", "Women", "s2"], ["user_specified", "Other", "s3"]]
+    .filter(([g]) => shown.some((r) => r.gender === g));
+  const ages = [...new Set(shown.map((r) => r.ageGroup))].sort();
+  const largest = Math.max(...shown.map((r) => r.viewerPercentage));
+  return el("div", { class: "bars ages" },
+    el("div", { class: "legend" }, genders.map(([, label, series]) => el("span", {}, el("i", { class: series }), label))),
+    ages.map((age) => el("div", { class: "agegroup" },
+      el("span", { class: "barlabel" }, age.replace("age", "").replace("-", "–")),
+      el("div", {}, genders.map(([g, label, series]) => {
+        const value = shown.find((r) => r.ageGroup === age && r.gender === g)?.viewerPercentage;
+        return el("div", { class: "barline", title: `${label}, ${age.replace("age", "")}` },
+          bar((value || 0) / largest, series), el("strong", {}, value ? `${value.toFixed(1)} %` : "–"));
+      })))));
+}
+
+const countryBars = (rows) => bars(rows.map((r) => [countryName(r.country), r.views, num(r.views)]));
+
+function subscriberDetails() {
+  return [tipHead("Subscribers", "YouTube channel", "youtube"), withAudience((a) => [
+    heading("Gained and lost"),
+    a.changes.length ? table(["Day", "Gained", "Lost"],
+      a.changes.map((d) => [when(d.day), num(d.subscribersGained), num(d.subscribersLost)])) : nothing("No change recorded yet."),
+    heading("Videos that brought subscribers"),
+    a.videos === null ? nothing("Not available.") : a.videos.length
+      ? table(["Video", "Gained"], a.videos.map((v) => [v.title, num(v.gained)])) : nothing("None from a video's watch page."),
+    heading("Who"),
+    a.names === null ? nothing("Not available.") : a.names.length ? el("p", {}, a.names.join(", "))
+      : nothing("YouTube only names the subscribers whose subscriptions are public: none of yours."),
+  ])];
+}
+
+function viewerDetails() {
+  return [tipHead("Who watches", "YouTube channel", "youtube"), withAudience((a) => [
+    heading("Age and gender of viewers"), ageBars(a.viewers),
+    heading("Countries, in views"),
+    a.countries?.length ? countryBars(a.countries) : nothing("No data yet."),
+  ])];
+}
+
+function followerDetails(a) {
+  return [
+    tipHead("Followers", "TikTok account", "tiktok"),
+    keys([["Followers", num(a.followers), a.delta24 ? `${a.delta24 > 0 ? "+" : ""}${num(a.delta24)} in 24 h` : "no change in 24 h"],
+      ["Likes in total", num(a.likes)], ["Public videos", num(a.videos), `following ${num(a.following)}`]]),
+    a.history.length > 1 ? [heading(`Followers since ${when(a.since)}`), sparkline(a.history)] : null,
+    nothing("TikTok's API gives numbers only: no names, ages or countries. See TikTok Studio in the app."),
+  ];
+}
+
+// ------------------------------------------------------- details of one video
+const videoStats = new Map(); // YouTube watch statistics per video, read when first asked for
+
+function engagement(p) {
+  return p.views ? `${(((p.likes || 0) + (p.comments || 0) + (p.shares || 0)) / p.views * 100).toFixed(1)} %` : "—";
+}
+
+function pace(p) {
+  const hours = p.published ? Math.max((Date.now() - new Date(p.published).getTime()) / 3600000, 1) : null;
+  if (!hours) return null;
+  return hours < 48 ? ["Views per hour so far", num(Math.round(p.views / hours))]
+    : ["Views per day so far", num(Math.round(p.views / (hours / 24)))];
+}
+
+function figures(p) {
+  return [
+    keys([["Views", num(p.views), p.delta24 ? `${p.delta24 > 0 ? "+" : ""}${num(p.delta24)} in 24 h` : null],
+      ["Likes", num(p.likes)], ["Engagement", engagement(p)]]),
+    table(["", ""], [
+      ["Comments", num(p.comments)],
+      p.shares === null || p.shares === undefined ? null : ["Shares", num(p.shares)],
+      p.duration ? ["Length", duration(p.duration)] : null,
+      pace(p),
+    ].filter(Boolean)),
+  ];
+}
+
+function watchDetails(p) {
+  let known = videoStats.get(p.id);
+  if (!known || Date.now() - known.at > (known.result?.available === false ? 60000 : 600000)) {
+    known = { at: Date.now(), result: known?.result };
+    videoStats.set(p.id, known);
+    const store = (result) => { videoStats.set(p.id, { at: Date.now(), result }); if (tip) fillTip(); };
+    api(`/api/youtube/videos/${encodeURIComponent(p.id)}/analytics`).then(store)
+      .catch((e) => store({ available: false, reason: e.message }));
+  }
+  const s = known.result;
+  if (!s) return nothing("Loading…");
+  if (!s.available) return nothing(s.reason);
+  const m = s.summary;
+  if (!m) return nothing("No watch statistics for this video yet: YouTube Analytics is a few days behind.");
+  return [
+    keys([["Watched on average", percent(m.averageViewPercentage / 100), duration(m.averageViewDuration)],
+      ["Still there at the end", percent(s.endRatio)], ["Watch time", duration(m.estimatedMinutesWatched * 60)]]),
+    table(["", ""], [["Engaged views", num(m.engagedViews)], ["Subscribers gained", num(m.subscribersGained)],
+      ["Shares", num(m.shares)]]),
+    heading("Age and gender of viewers"), ageBars(s.viewers),
+    s.countries.length ? [heading("Countries, in views"), countryBars(s.countries.slice(0, 5))] : null,
+    s.sources.length ? [heading("Where views come from"), bars(s.sources.slice(0, 3)
+      .map((r) => [SOURCES[r.insightTrafficSourceType] || r.insightTrafficSourceType, r.views, num(r.views)]))] : null,
+    s.retention.length ? [heading("Audience retention"), retentionChart(s.retention, 360, 150)] : null,
+  ];
+}
+
+function videoDetails(video, p) {
+  return [
+    tipHead(video.title, `${NAMES[p.platform]} · published ${when(p.published) || "—"}`, p.platform),
+    figures(p),
+    p.platform === "youtube" ? [heading("Watching"), watchDetails(p)] : [
+      p.trend?.length > 1 ? [heading("Views over time"), sparkline(p.trend)] : null,
+      nothing("TikTok's API gives no watch time, completion rate, sources, countries, ages or genders: see TikTok Studio in the app."),
+    ],
+  ];
+}
+
+const hasDetails = (p) => Boolean(p.id) && (p.platform === "youtube" || p.platform === "tiktok");
+
+function copyIcon() {
+  const svg = svgNode("svg", { viewBox: "0 0 16 16", width: 13, height: 13, class: "copyicon", "aria-hidden": "true" });
+  svg.append(svgNode("rect", { x: 5.5, y: 5.5, width: 8, height: 8, rx: 1.5 }),
+    svgNode("path", { d: "M10.5 3.5V3a1 1 0 0 0-1-1H3.5a1.5 1.5 0 0 0-1.5 1.5v6a1 1 0 0 0 1 1h.5" }));
+  return svg;
+}
+
+// the name of the platform copies the link of the video, to share it
+function platformName(video, p) {
+  const url = safeUrl(p.url);
+  const name = NAMES[p.platform];
+  if (!url) return el("span", { class: `plat ${p.platform}` }, name);
+  const button = el("button", {
+    type: "button", class: `plat ${p.platform}`, title: hasDetails(p) ? null : "Copy video link",
+    "aria-label": `Copy the ${name} video link`,
+    onclick: (e) => guard(null, async () => {
+      await navigator.clipboard.writeText(url);
+      toast(`${name} video link copied.${p.state === "private" ? " The video is private: only you can open it." : ""}`);
+    }),
+  }, name, copyIcon());
+  // the mouse shows the figures of the video; a click still copies its link
+  return hasDetails(p) ? detailed(button, `${p.platform} ${p.id} name`, () => videoDetails(video, p), { hoverOnly: true, delay: 300 }) : button;
+}
+
 function platformRow(video, p) {
   const stats = p.views === undefined ? null : el("div", { class: "stats" },
+    hasDetails(p) ? detailed(el("button", { type: "button", class: "info", "aria-label": `Figures of the ${NAMES[p.platform]} video` }, "i"),
+      `${p.platform} ${p.id} info`, () => videoDetails(video, p)) : null,
     el("span", {}, `${num(p.views)} views`, delta(p.delta24)),
     el("span", {}, `${num(p.likes)} likes`),
     p.shares === null || p.shares === undefined ? null : el("span", {}, `${num(p.shares)} shares`),
@@ -141,7 +405,7 @@ function platformRow(video, p) {
 
   const commands = p.platform === "youtube" && p.id || p.platform === "tiktok" && p.comments;
   return el("div", { class: commands ? "row" : "row light" },
-    el("span", { class: `plat ${p.platform}` }, NAMES[p.platform]),
+    platformName(video, p),
     el("div", { class: "vis" }, el("span", { class: `badge ${p.state}` }, p.label),
       p.detail ? el("span", { class: "muted" }, p.detail) : null),
     stats || el("div", {}),
@@ -344,6 +608,9 @@ function renderList() {
   $("list").replaceChildren(...[notice].filter(Boolean),
     ...(list.length ? list.map(videoCard) : [el("p", { class: "muted" }, empty)]));
   $("f-count").textContent = list.length === data.videos.length ? `${list.length} video(s)` : `${list.length} of ${data.videos.length}`;
+  $("f-count").classList.toggle("all", list.length === data.videos.length);
+  // after the details of the new lines have taken over: close those whose line is gone
+  queueMicrotask(() => { if (tip && !tip.anchor.isConnected) hideTip(); });
   const active = Object.entries(FILTERS)
     .filter(([id, fallback]) => (id === "f-pending" ? $(id).checked : $(id).value) !== fallback).length;
   $("f-toggle").textContent = active ? `Filters (${active})` : "Filters";
@@ -373,14 +640,18 @@ function render() {
   $("errors").replaceChildren(...data.errors.map((e) => el("div", { class: "warn" }, e)));
   const tiles = [];
   for (const [platform, t] of Object.entries(data.totals)) {
-    tiles.push(tile(`${NAMES[platform]} views`, num(t.views), `${t.videos} video(s) · ${num(t.likes)} likes`,
-      t.delta24 ? [" · ", delta(t.delta24), " in\u00a024\u00a0h"] : null));
+    const node = counter(`${NAMES[platform]} views`, num(t.views), `${t.videos} video(s) · ${num(t.likes)} likes`, t.delta24);
+    node.classList.add("views");
+    tiles.push(platform === "youtube" ? detailed(node, "viewers", viewerDetails) : node);
   }
   for (const [platform, a] of Object.entries(data.accounts)) {
-    tiles.push(tile(`${NAMES[platform]} followers`, num(a.followers), `following ${num(a.following)} · ${num(a.likes)} likes in total`,
-      a.delta24 ? [" · ", delta(a.delta24), " in\u00a024\u00a0h"] : null));
+    const youtube = platform === "youtube"; // subscribers; no "following" or account likes
+    const node = counter(`${NAMES[platform]} ${youtube ? "subscribers" : "followers"}`, num(a.followers),
+      youtube ? `${num(a.videos)} public video(s)` : `following ${num(a.following)} · ${num(a.likes)} likes in total`, a.delta24);
+    tiles.push(detailed(node, platform, youtube ? subscriberDetails : () => followerDetails(a)));
   }
-  tiles.push(tile("YouTube comments to answer", num(data.pending.length), `out of ${num(data.comments_total)} collected`));
+  tiles.push(counter("Comments to answer", num(data.pending.length), `YouTube · out of ${num(data.comments_total)} collected`));
+  if (tip && !tiles.some((t) => t.classList.contains("detailed"))) hideTip();
   $("tiles").replaceChildren(...tiles);
   renderList();
   $("pending-count").textContent = data.pending.length;
@@ -625,7 +896,7 @@ const duration = (seconds) => (seconds === null || seconds === undefined ? "—"
 function watchSummary(p) {
   if (p.platform !== "youtube" || !watch?.available) return null;
   const w = watch.videos[p.id];
-  if (!w) return el("span", { class: "watch muted" }, "Watch statistics not available yet");
+  if (!w) return null; // a few days behind: the details of the video say so
   return el("span", { class: "watch" },
     el("strong", {}, percent(w.averageViewPercentage / 100)), " watched on average",
     w.endRatio === null || w.endRatio === undefined ? null : [" · ", el("strong", {}, percent(w.endRatio)), " still there at the end"]);
@@ -638,8 +909,8 @@ function svgNode(name, attrs, text) {
   return node;
 }
 
-function retentionChart(rows) {
-  const w = 640, h = 220, left = 46, bottom = 22, top = 8;
+function retentionChart(rows, w = 640, h = 220) {
+  const left = 46, bottom = 22, top = 8;
   const max = Math.max(1, ...rows.map((r) => r.audienceWatchRatio));
   const x = (r) => left + r * (w - left - 8);
   const y = (v) => top + (1 - v / max) * (h - top - bottom);
@@ -696,6 +967,7 @@ async function showStats(videoId, title) {
     tile("Shares", num(m.shares), `${num(m.likes)} likes`))];
   content.push(el("h3", {}, "Audience retention"), s.retention.length ? retentionChart(s.retention)
     : el("p", { class: "muted" }, "No retention curve yet: YouTube needs more views or more time."));
+  content.push(el("h3", {}, "Age and gender of viewers"), ageBars(s.viewers));
   if (s.sources.length) {
     content.push(el("h3", {}, "Where views come from"), table(["Source", "Views", "Watch time"],
       s.sources.map((r) => [SOURCES[r.insightTrafficSourceType] || r.insightTrafficSourceType, num(r.views), duration(r.estimatedMinutesWatched * 60)])));
@@ -770,8 +1042,22 @@ function editJson(p) {
 }
 
 // --------------------------------------------------------------------- version
+let shownBuild = null; // the build this tab was loaded from
+
+// A tab left open (a phone keeps it for days) gets new figures but keeps the old page: when the
+// server runs another build, reload, or only propose it if something is being done on the page.
 async function showVersion() {
   const v = await api("/api/version");
+  const build = `${v.commit} ${v.built}`;
+  if (shownBuild !== null) {
+    if (build === shownBuild) return;
+    const busy = $("dialog").open || drafts.size || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)
+      || $("f-text").value;
+    if (busy) $("update").hidden = false;
+    else window.location.reload();
+    return;
+  }
+  shownBuild = build;
   $("version").textContent = [
     `video-studio ${v.version || "unknown version"}`,
     v.commit ? `build ${v.commit}${v.built ? ` of ${when(v.built)}` : ""}` : "no build information",
@@ -801,6 +1087,13 @@ $("dialog").addEventListener("close", () => {
   $("dbody").replaceChildren(); // stops a video being played
 });
 
+document.body.append(tipBox);
+tipBox.addEventListener("pointerenter", () => clearTimeout(tipTimer));
+tipBox.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hideSoon(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideTip(); });
+document.addEventListener("pointerdown", (e) => { if (tip && !tipBox.contains(e.target) && !tip.anchor.contains(e.target)) hideTip(); });
+window.addEventListener("resize", () => { if (tip) placeTip(); });
+
 let saved = null;
 try { saved = JSON.parse(localStorage.getItem("vs-filters")); } catch { /* no storage */ }
 applyFilters(saved);
@@ -819,7 +1112,13 @@ setInterval(() => {
   if ($("dbody").querySelector(".replybox textarea:not([data-thread])")) return; // own comment being edited
   reloadComments().catch(() => {});
 }, 60000);
+document.addEventListener("visibilitychange", () => { // back on the tab: new page? new figures?
+  if (document.hidden) return;
+  showVersion().then(() => ($("dialog").open ? null : load("auto"))).catch(() => {});
+});
+$("reload").addEventListener("click", () => window.location.reload());
 setInterval(() => {
+  if (!document.hidden) showVersion().catch(() => {});
   if (!document.hidden && !$("dialog").open) load("auto").then(loadWatch).catch(() => {});
 }, 300000);
 

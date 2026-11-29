@@ -42,7 +42,7 @@ TikTok comments cannot be read or answered: the public API gives no access to th
 
 | Platform | Counters | Comments | Prerequisite |
 |---|---|---|---|
-| YouTube | views, likes, comment count (no shares through the API) | text, author, date, likes, and **answered or not**; replies from the PC | none: current token (`youtube.readonly`, `youtube.force-ssl`) |
+| YouTube | channel subscribers; views, likes, comment count (no shares through the API) | text, author, date, likes, and **answered or not**; replies from the PC | none: current token (`youtube.readonly`, `youtube.force-ssl`) |
 | TikTok | per video: views, likes, comments, shares; account: followers, following, total likes, public videos | count only (contents not available through the public API) | `video.list` and `user.info.stats` scopes (see below) |
 
 A YouTube comment is "answered" when the account replied to it or wrote it. The "Open on YouTube"

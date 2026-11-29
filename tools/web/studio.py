@@ -146,7 +146,7 @@ def build_dashboard(state: dict, history: list[dict], local: list[dict], now: da
         if collected and not video.get("stale") and (not pts or pts[-1][0] < collected):
             pts.append((collected, video))
         return row | {
-            "ratio": video.get("ratio"),
+            "ratio": video.get("ratio"), "duration": video.get("duration"),
             "id": video["id"], "url": video.get("url"), "title": video.get("title"),
             "published": video.get("published"), "views": video.get("views"), "likes": video.get("likes"),
             "comments": video.get("comments"), "shares": video.get("shares"), "stale": bool(video.get("stale")),
@@ -192,8 +192,11 @@ def build_dashboard(state: dict, history: list[dict], local: list[dict], now: da
                                 "videos": len(vs), "delta24": sum(deltas)}
     accounts = {}
     for platform, counters in (state.get("accounts") or {}).items():
+        points = series(history, platform, ACCOUNT_ID)
         accounts[platform] = counters | {
-            "delta24": delta_24h(series(history, platform, ACCOUNT_ID), "followers")}
+            "delta24": delta_24h(points, "followers"),
+            "history": [p[1]["followers"] for p in points[-40:]],
+            "since": points[-40:][0][1]["ts"] if points else None}
     titles = {v["id"]: v.get("title") for v in videos if v["platform"] == "youtube"}
     todo = [c | {"video_title": titles.get(c["video_id"], c["video_id"])}
             for c in sorted(pending, key=lambda c: c.get("published") or "", reverse=True)]
@@ -584,14 +587,54 @@ class Studio:
         def read(svc):
             summary = self._report(svc, ANALYTICS_METRICS, "video", video_id, sort="-views", maxResults=1)
             retention = self._retention(svc, video_id)
+            try:  # YouTube gives nothing below a minimum audience, and may refuse the report
+                viewers = self._report(svc, ("viewerPercentage",), "ageGroup,gender", video_id)
+            except Exception as e:  # noqa: BLE001
+                log(P, f"analytics, age and gender of {video_id}: {e}")
+                viewers = None
             return {
                 "summary": summary[0] if summary else None, "endRatio": end_ratio(retention),
-                "retention": retention,
+                "retention": retention, "viewers": viewers,
                 "sources": self._report(svc, ("views", "estimatedMinutesWatched"),
                                         "insightTrafficSourceType", video_id, sort="-views"),
                 "countries": self._report(svc, ("views", "estimatedMinutesWatched", "averageViewPercentage"),
                                           "country", video_id, sort="-views")[:10]}
         return self._cached(video_id, read)
+
+    def audience(self) -> dict:
+        """Who watches and subscribes to the channel (YouTube gives no figure about TikTok)."""
+        def read(svc):
+            def report(metrics: str, dimensions: str, **extra) -> list[dict]:
+                return report_rows(svc.reports().query(
+                    ids="channel==MINE", startDate=ANALYTICS_START, endDate=date.today().isoformat(),
+                    metrics=metrics, dimensions=dimensions, **extra).execute())
+
+            def optional(what: str, get):
+                try:
+                    return get()
+                except Exception as e:  # noqa: BLE001 - YouTube refuses some reports: keep the others
+                    log(P, f"audience, {what}: {e}")
+                    return None
+
+            days = sorted(report("views,subscribersGained,subscribersLost", "day"), key=lambda r: r["day"])
+            videos = optional("videos", lambda: report("subscribersGained,views", "video",
+                                                       sort="-subscribersGained", maxResults=10))
+            titles = {v["id"]: v.get("title") for v in self.state().get("videos", []) if v["platform"] == "youtube"}
+            countries = optional("countries", lambda: report("views,subscribersGained", "country", sort="-views"))
+            return {
+                "until": days[-1]["day"] if days else None,
+                "changes": [d for d in days if d["subscribersGained"] or d["subscribersLost"]][::-1][:8],
+                "videos": None if videos is None else [
+                    {"title": titles.get(r["video"]) or r["video"], "gained": r["subscribersGained"]}
+                    for r in videos if r["subscribersGained"] > 0],
+                "viewers": optional("viewers", lambda: report("viewerPercentage", "ageGroup,gender")),
+                "countries": None if countries is None else countries[:8],
+                # only the subscribers whose subscriptions are public are listed by YouTube
+                "names": optional("names", lambda: [
+                    item["subscriberSnippet"]["title"] for item in self.youtube().subscriptions().list(
+                        part="subscriberSnippet", mySubscribers=True, maxResults=50).execute().get("items", [])]),
+            }
+        return self._cached("audience", read)
 
     # ----------------------------------------------------------------- projects
     def _project(self, folder: str) -> tuple[Path, dict, dict]:

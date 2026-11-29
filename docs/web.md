@@ -16,6 +16,7 @@ Home network ─► local DNS ─────► Traefik ── private ranges �
 | Action | YouTube | TikTok |
 |---|---|---|
 | Visibility of each video | Public, Unlisted, Private, Scheduled | Public, Draft sent, Only me… |
+| Subscribers or followers, with the 24-hour change | yes | yes |
 | Counters, 24-hour change, trend | yes | yes (public videos) |
 | Watch statistics: average percentage watched, still there at the end, retention curve, sources, countries | yes (YouTube Analytics) | **no**: not in the API used (TikTok Studio) |
 | List comments | yes, read live | **no**: the public API only gives their number |
@@ -23,8 +24,29 @@ Home network ─► local DNS ─────► Traefik ── private ranges �
 | Change title, description, visibility of a published video | yes | no |
 | Edit a video not yet published (time, texts, planned visibility) | `publish.json` on the server | `publish.json` on the server |
 | Copy title, description, caption, hashtags, tags | yes | yes (caption ready to paste) |
+| Copy the link of a video, to share it (click on the platform name) | yes | yes, without TikTok's tracking parameters |
 | Play a video (click on its picture or title) | YouTube player (public or unlisted), shown first | TikTok player (public) |
 | View, copy, download or edit `publish.json`; view `published.json` | yes | yes |
+
+## Details of the counters
+
+Some counters show more when the mouse is over them (tap them on a phone):
+
+| Counter | Details |
+|---|---|
+| YouTube views | age and gender of the viewers, countries |
+| YouTube subscribers | gained and lost per day, videos that brought subscribers, names of those with public subscriptions |
+| TikTok followers | account figures and followers over time (the API gives numbers only) |
+
+The YouTube details come from YouTube Analytics, a few days behind, and are read once an hour at most.
+
+Each published video has its own details: move the mouse over **YouTube** or **TikTok** (a click still
+copies the link), or use the **i** button next to its counters (the way on a phone).
+
+| Platform | Details of a video |
+|---|---|
+| YouTube | counters, engagement rate, watch statistics, age and gender of the viewers, countries, sources, retention curve |
+| TikTok | length, counters, engagement rate, views over time (the API gives nothing about watching) |
 
 ## Playing, filtering, sorting
 
@@ -48,8 +70,9 @@ Formats a browser cannot decode (some `.mov` or `.mkv`) do not play.
 | To answer only | videos with comments waiting for a reply |
 | Sort | Newest, 24 h progression, Views, Engagement rate ((likes + comments + shares) / views), Watched on average (YouTube), Comments to answer |
 
-On a phone (up to 640 px wide), the filters are behind the **Filters** button, the video cards are
-shorter and every window fills the screen.
+On a phone (up to 640 px wide), the counters take two lines, the filters are behind the **Filters**
+button, the video cards are shorter and every window fills the screen. A page left open reloads on its
+own after a new deployment (or proposes it if a window or a field is in use).
 
 A video matches if one of the shown platforms matches. Videos without a value for the sort go last.
 Filters and sort are remembered by the browser (not the search).

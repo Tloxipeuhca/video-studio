@@ -10,7 +10,7 @@ video-studio-stats. Output files (stats/ folder, excluded from Git):
   latest.json     last full state: videos, counters, YouTube comments
   index.html      the summary page (self-contained, no external resource)
 
-YouTube: statistics and comments with the current token (youtube.readonly / force-ssl).
+YouTube: subscribers, statistics and comments with the current token (youtube.readonly / force-ssl).
 TikTok : videos need the video.list scope, account counters (followers) need user.info.stats;
 each part is skipped with a message otherwise.
 TikTok comment contents are not available through the public API: only their number is collected.
@@ -192,9 +192,32 @@ def youtube_thread(thread: dict, channel_id: str) -> dict:
             "url": f"https://www.youtube.com/watch?v={vid}&lc={cid}"}
 
 
+def youtube_account(svc=None) -> dict:
+    """Channel counters; "followers" are the subscribers (same history field as TikTok)."""
+    if svc is None:
+        import youtube
+        svc = youtube.service()
+    counters = svc.channels().list(part="statistics", mine=True).execute()["items"][0]["statistics"]
+    return {"followers": int(counters.get("subscriberCount", 0)), "videos": int(counters.get("videoCount", 0)),
+            "views": int(counters.get("viewCount", 0))}
+
+
 # ------------------------------------------------------------------------- TikTok
 TIKTOK_FIELDS = ("id,title,video_description,create_time,share_url,view_count,like_count,comment_count,share_count,"
-                 "width,height")
+                 "width,height,duration")
+
+
+def clean_url(url: str | None) -> str | None:
+    """Link to share: TikTok adds tracking parameters, among them the client key of the app."""
+    return url.split("?", 1)[0] if url else url
+
+
+def error_text(error: Exception) -> str:
+    """One readable line: an HttpError of the Google libraries prints the whole request."""
+    status = getattr(getattr(error, "resp", None), "status", None)
+    if status:
+        return f"HTTP {status}: {getattr(error, 'reason', '') or 'no detail'}"
+    return str(error)
 
 
 def tiktok_collect() -> list[dict]:
@@ -208,8 +231,8 @@ def tiktok_collect() -> list[dict]:
                 "platform": "tiktok", "id": str(v["id"]),
                 "title": v.get("title") or v.get("video_description") or "",
                 "published": datetime.fromtimestamp(int(v.get("create_time", 0)), timezone.utc).isoformat(),
-                "privacy": None, "url": v.get("share_url"),
-                "ratio": aspect_ratio(v.get("width"), v.get("height")),
+                "privacy": None, "url": clean_url(v.get("share_url")),
+                "ratio": aspect_ratio(v.get("width"), v.get("height")), "duration": v.get("duration"),
                 "views": int(v.get("view_count", 0)), "likes": int(v.get("like_count", 0)),
                 "comments": int(v.get("comment_count", 0)), "shares": int(v.get("share_count", 0))})
         if not data.get("has_more"):
@@ -239,6 +262,8 @@ def append_history(videos: list[dict], ts: str, accounts: dict | None = None) ->
             fh.write(json.dumps({"ts": ts, "platform": v["platform"], "id": v["id"], "views": v["views"],
                                  "likes": v["likes"], "comments": v["comments"], "shares": v["shares"]}) + "\n")
         for platform, counters in (accounts or {}).items():
+            if counters.get("stale"):
+                continue
             fh.write(json.dumps({"ts": ts, "platform": platform, "id": ACCOUNT_ID} | counters) + "\n")
 
 
@@ -276,7 +301,7 @@ def collect(with_comments: bool = True, history: bool = True, svc=None) -> dict:
         videos += yv
         log(P, f"YouTube: {len(yv)} video(s), {len(comments)} comment(s).")
     except Exception as e:  # noqa: BLE001 - one failing platform must not stop the other
-        errors.append(f"YouTube: {e}")
+        errors.append(f"YouTube: {error_text(e)}")
         failed.append("youtube")
         comments = previous.get("comments", [])
         log(P, f"YouTube: ERROR {e}")
@@ -301,6 +326,13 @@ def collect(with_comments: bool = True, history: bool = True, svc=None) -> dict:
     videos += [v | {"stale": True} for v in previous.get("videos", []) if v["platform"] in failed]
 
     accounts = {}
+    if "youtube" not in failed:
+        try:
+            accounts["youtube"] = youtube_account(svc)
+            log(P, f"YouTube: {accounts['youtube']['followers']} subscriber(s).")
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"YouTube account: {error_text(e)}")
+            log(P, f"YouTube account: ERROR {e}")
     try:
         accounts["tiktok"] = tiktok_account()
         log(P, f"TikTok: {accounts['tiktok']['followers']} follower(s).")
@@ -315,6 +347,8 @@ def collect(with_comments: bool = True, history: bool = True, svc=None) -> dict:
         errors.append(f"TikTok account: {e}")
         log(P, f"TikTok account: ERROR {e}")
 
+    for platform, counters in (previous.get("accounts") or {}).items():
+        accounts.setdefault(platform, counters | {"stale": True})  # shown, but not a new sample
     if history and (accounts or any(not v.get("stale") for v in videos)):
         append_history(videos, ts, accounts)
     state = {"collected_at": ts, "videos": videos, "comments": comments, "accounts": accounts, "errors": errors,

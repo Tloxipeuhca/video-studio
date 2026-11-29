@@ -75,6 +75,7 @@ ROUTES = [
     ("GET", r"/api/version", lambda s, q: version_info()),
     ("GET", r"/api/dashboard", lambda s, q: s.dashboard(q.get("refresh", "cached"))),
     ("GET", r"/api/youtube/analytics", lambda s, q: s.analytics_videos()),
+    ("GET", r"/api/youtube/audience", lambda s, q: s.audience()),
     ("GET", rf"/api/youtube/videos/{ID}/analytics", lambda s, q, i: s.analytics(i)),
     ("GET", rf"/api/youtube/videos/{ID}/comments", lambda s, q, i: s.comments(i)),
     ("GET", rf"/api/youtube/videos/{ID}", lambda s, q, i: s.video(i)),
