@@ -31,6 +31,9 @@ const delta = (n) => (n ? el("span", { class: n > 0 ? "delta" : "delta neg" }, `
 const safeUrl = (url) => (typeof url === "string" && url.startsWith("https://") ? url : null);
 const link = (url, label) => (safeUrl(url) ? el("a", { href: url, target: "_blank", rel: "noopener" }, label) : null);
 
+// a label with a shorter form for phones (style.css shows one of the two)
+const both = (wide, narrow) => [el("span", { class: "wide" }, wide), el("span", { class: "narrow" }, narrow)];
+
 function toast(message, bad = false) {
   const box = $("toast");
   // a modal dialog covers the page: the message must be inside it to be seen
@@ -131,11 +134,13 @@ function platformRow(video, p) {
       el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => showStats(p.id, p.title || video.title)) }, "Stats"),
       el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => editVideo(p.id)) }, "Edit"));
   } else if (p.platform === "tiktok" && p.id) {
-    actions.append(el("button", { type: "button", onclick: () => tiktokComments(p) }, `Comments (${num(p.comments)})`));
+    actions.append(el("button", { type: "button", class: p.comments ? null : "wide", onclick: () => tiktokComments(p) },
+      `Comments (${num(p.comments)})`));
   }
   actions.append(link(p.url, "Open") || "");
 
-  return el("div", { class: "row" },
+  const commands = p.platform === "youtube" && p.id || p.platform === "tiktok" && p.comments;
+  return el("div", { class: commands ? "row" : "row light" },
     el("span", { class: `plat ${p.platform}` }, NAMES[p.platform]),
     el("div", { class: "vis" }, el("span", { class: `badge ${p.state}` }, p.label),
       p.detail ? el("span", { class: "muted" }, p.detail) : null),
@@ -143,24 +148,36 @@ function platformRow(video, p) {
     actions);
 }
 
-// what can be played: YouTube's player (public or unlisted only) and the file kept on the server
+// what can be played, in the order of preference: the platforms' own players (public videos, or
+// unlisted on YouTube), then the file kept on the server
+const ALLOW = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+const EMBEDS = {
+  youtube: {
+    states: ["public", "unlisted"],
+    url: (id) => `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0&playsinline=1`,
+  },
+  tiktok: { states: ["public"], url: (id) => `https://www.tiktok.com/player/v1/${id}?autoplay=1&rel=0` },
+};
+
 function sources(video) {
-  const row = video.platforms.find((p) => p.platform === "youtube" && p.id);
-  const embeddable = row && ["public", "unlisted"].includes(row.state);
-  return {
-    row,
-    youtube: embeddable ? row.id : null,
-    file: video.files?.video ? `/media/${encodeURIComponent(video.folder)}/video` : null,
-  };
+  const list = [];
+  for (const [platform, embed] of Object.entries(EMBEDS)) {
+    const row = video.platforms.find((p) => p.platform === platform && p.id && embed.states.includes(p.state));
+    if (row) list.push({ name: platform, label: NAMES[platform], row, url: embed.url(encodeURIComponent(row.id)) });
+  }
+  if (video.files?.video) {
+    list.push({ name: "file", label: "Server file", url: `/media/${encodeURIComponent(video.folder)}/video` });
+  }
+  return list;
 }
 
 function thumbnail(video) {
   let src = null;
   if (video.youtube_id) src = `https://i.ytimg.com/vi/${encodeURIComponent(video.youtube_id)}/mqdefault.jpg`;
   else if (video.files?.thumbnail) src = `/media/${encodeURIComponent(video.folder)}/thumbnail`;
-  const s = sources(video);
-  if (!src && !s.youtube && !s.file) return null;
-  return el("button", { type: "button", class: "thumb", "aria-label": `Play ${video.title}`, onclick: () => showPlayer(video) },
+  if (!src && !sources(video).length) return null;
+  const wide = video.platforms.map((p) => p.ratio).find(Boolean) >= 1;
+  return el("button", { type: "button", class: wide ? "thumb" : "thumb tall", "aria-label": `Play ${video.title}`, onclick: () => showPlayer(video) },
     src ? el("img", { alt: "", loading: "lazy", src, onerror: (e) => e.target.remove() }) : null,
     el("span", { class: "playmark", "aria-hidden": "true" }, "▶"));
 }
@@ -168,49 +185,105 @@ function thumbnail(video) {
 function videoCard({ video, rows, note }) {
   const tools = el("div", { class: "actions" },
     video.folder
-      ? el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => showInfo(video.folder)) }, "Video info") : null,
+      ? el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => showInfo(video.folder)) }, both("Video info", "Info")) : null,
     video.tiktok_caption
-      ? el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => copy(video.tiktok_caption)) }, "Copy TikTok caption") : null);
+      ? el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => copy(video.tiktok_caption)) }, both("Copy TikTok caption", "Copy caption")) : null);
   return el("article", {},
     el("div", { class: "vhead" }, thumbnail(video),
       el("div", { class: "grow" },
         el("h3", {}, el("button", { type: "button", class: "title", onclick: () => showPlayer(video) }, video.title)),
-        el("div", { class: "muted" }, [when(video.date), video.folder || "no project folder", note].filter(Boolean).join(" · "))),
+        el("div", { class: "muted" }, when(video.date),
+          el("span", { class: "wide" }, ` · ${video.folder || "no project folder"}`), note ? ` · ${note}` : null)),
       tools),
     rows.map((p) => platformRow(video, p)));
 }
 
+// The popup takes the proportions of the video, as large as the window allows.
+const DEFAULT_RATIO = 9 / 16;
+const MINIMUM_WIDTH = { tiktok: 325 }; // narrower, TikTok's own screens do not fit: drawn at this size, then scaled
+let playing = null; // { source, stage, element, ratio, retries, reloading } while the player is open
+const phone = window.matchMedia("(max-width: 640px)"); // same limit as style.css: dialogs fill the screen
+
+function fitPlayer() {
+  if (!playing?.stage.isConnected) return;
+  const { source, stage, element, ratio } = playing;
+  const dialog = $("dialog");
+  const widest = phone.matches ? window.innerWidth - 16 : Math.min(window.innerWidth - 20, 1100) - 34;
+  let width = 0, height = 0;
+  for (let pass = 0; pass < 3; pass++) { // the title and buttons may wrap once the width changes
+    stage.style.height = "0px";
+    const around = dialog.querySelector(".dhead").offsetHeight + $("dbody").offsetHeight;
+    height = Math.max(window.innerHeight - (phone.matches ? 2 : 32) - around, 200);
+    width = height * ratio;
+    if (width > widest) { width = widest; height = width / ratio; }
+    dialog.style.width = `${Math.round(Math.max(width, Math.min(340, widest))) + 34}px`;
+    stage.style.width = `${width}px`;
+    stage.style.height = `${height}px`;
+  }
+  const drawn = Math.max(width, MINIMUM_WIDTH[source] || 0);
+  element.style.width = `${drawn}px`;
+  element.style.height = `${drawn / ratio}px`;
+  element.style.transform = `scale(${width / drawn})`;
+}
+
+// TikTok often refuses the file to the first player of a browser session: loading it again works
+window.addEventListener("message", (e) => {
+  if (playing?.source !== "tiktok" || e.origin !== "https://www.tiktok.com" || e.source !== playing.element.contentWindow) return;
+  const current = playing;
+  if (e.data?.type === "onPlayerReady") current.reloading = false;
+  if (!["onPlayerError", "onError"].includes(e.data?.type) || current.reloading) return;
+  if (current.retries >= 2) {
+    $("player-note").textContent = "TikTok does not play this video here: use “Open on TikTok” or “Server file”.";
+    $("player-note").hidden = false;
+    fitPlayer();
+    return;
+  }
+  current.retries += 1;
+  current.reloading = true;
+  setTimeout(() => { if (playing === current) current.element.src = current.element.src; }, 600);
+});
+window.addEventListener("resize", fitPlayer);
+
 function showPlayer(video, chosen) {
-  const s = sources(video);
-  const source = chosen || (s.youtube ? "youtube" : "file");
+  const available = sources(video);
+  const source = available.find((s) => s.name === chosen) || available[0]; // YouTube first
   openComments = null;
-  let player = null;
-  if (source === "youtube" && s.youtube) {
-    player = el("iframe", {
-      class: s.row.vertical === false ? "player wide" : "player tall", title: video.title,
-      allow: "autoplay; encrypted-media; picture-in-picture; fullscreen",
-      referrerpolicy: "strict-origin-when-cross-origin", // YouTube refuses a player without referrer
-      src: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(s.youtube)}?autoplay=1&rel=0&playsinline=1`,
-    });
-  } else if (s.file) {
-    player = el("video", {
-      class: "player", controls: true, autoplay: true, playsinline: true, src: s.file,
+  const known = source?.row?.ratio || video.platforms.map((p) => p.ratio).find(Boolean) || DEFAULT_RATIO;
+  let element = null;
+  if (source?.name === "file") {
+    element = el("video", {
+      class: "player", controls: true, autoplay: true, playsinline: true, src: source.url,
       poster: video.files.thumbnail ? `/media/${encodeURIComponent(video.folder)}/thumbnail` : null,
       onerror: () => toast("The browser cannot play this file.", true),
+      onloadedmetadata: (e) => { // the file knows its exact proportions
+        if (playing?.element !== e.target || !e.target.videoHeight) return;
+        playing.ratio = e.target.videoWidth / e.target.videoHeight;
+        fitPlayer();
+      },
+    });
+  } else if (source) {
+    element = el("iframe", {
+      class: "player", title: `${source.label}: ${video.title}`, allow: ALLOW, scrolling: "no",
+      referrerpolicy: "strict-origin-when-cross-origin", // YouTube refuses a player without referrer
+      src: source.url,
     });
   }
-  const choice = (name, label) => el("button", {
-    type: "button", class: source === name ? "tab active" : "tab", onclick: () => showPlayer(video, name),
-  }, label);
+  const tabs = available.map((s) => el("button", {
+    type: "button", class: s === source ? "tab active" : "tab", "aria-pressed": String(s === source),
+    onclick: () => showPlayer(video, s.name),
+  }, s.name === "file" ? both("Server file", "File") : s.label));
+  const stage = element ? el("div", { class: "stage" }, element) : null;
   openDialog(video.title,
-    s.youtube && s.file ? el("div", { class: "choices" }, choice("youtube", "YouTube"), choice("file", "Server file")) : null,
-    player || el("p", { class: "muted" }, s.row
-      ? "This video cannot be played here: YouTube only embeds public or unlisted videos, and there is no file on the server."
-      : "Nothing to play: no video on YouTube and no file on the server."),
-    source === "file" && s.file ? el("p", { class: "muted" }, "File kept on the server, as sent to the platforms.") : null,
-    el("div", { class: "actions" },
-      video.folder ? el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => showInfo(video.folder)) }, "Video info") : null),
-    el("div", {}, video.platforms.map((p) => platformRow(video, p))));
+    el("div", { class: "playerbar" }, tabs.length > 1 ? tabs : null,
+      el("span", { class: "grow" }),
+      source?.row ? link(source.row.url, both(`Open on ${source.label}`, "Open")) : null,
+      video.folder ? el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => showInfo(video.folder)) }, both("Video info", "Info")) : null),
+    stage || el("p", { class: "muted" }, "Nothing to play: no public video on a platform and no file on the server."),
+    el("p", { id: "player-note", class: "muted", hidden: true }));
+  if (!stage) return;
+  $("dialog").classList.add("playerbox");
+  playing = { source: source.name, stage, element, ratio: known, retries: 0, reloading: false };
+  fitPlayer();
 }
 
 // ---------------------------------------------------------------- filter, sort
@@ -271,6 +344,9 @@ function renderList() {
   $("list").replaceChildren(...[notice].filter(Boolean),
     ...(list.length ? list.map(videoCard) : [el("p", { class: "muted" }, empty)]));
   $("f-count").textContent = list.length === data.videos.length ? `${list.length} video(s)` : `${list.length} of ${data.videos.length}`;
+  const active = Object.entries(FILTERS)
+    .filter(([id, fallback]) => (id === "f-pending" ? $(id).checked : $(id).value) !== fallback).length;
+  $("f-toggle").textContent = active ? `Filters (${active})` : "Filters";
 }
 
 // the choice is a convenience of this browser: the page works without it
@@ -298,11 +374,11 @@ function render() {
   const tiles = [];
   for (const [platform, t] of Object.entries(data.totals)) {
     tiles.push(tile(`${NAMES[platform]} views`, num(t.views), `${t.videos} video(s) · ${num(t.likes)} likes`,
-      t.delta24 ? [" · ", delta(t.delta24), " in 24 h"] : null));
+      t.delta24 ? [" · ", delta(t.delta24), " in\u00a024\u00a0h"] : null));
   }
   for (const [platform, a] of Object.entries(data.accounts)) {
     tiles.push(tile(`${NAMES[platform]} followers`, num(a.followers), `following ${num(a.following)} · ${num(a.likes)} likes in total`,
-      a.delta24 ? [" · ", delta(a.delta24), " in 24 h"] : null));
+      a.delta24 ? [" · ", delta(a.delta24), " in\u00a024\u00a0h"] : null));
   }
   tiles.push(tile("YouTube comments to answer", num(data.pending.length), `out of ${num(data.comments_total)} collected`));
   $("tiles").replaceChildren(...tiles);
@@ -433,6 +509,9 @@ async function reloadComments() {
 }
 
 function openDialog(title, ...content) {
+  playing = null; // back to the normal size
+  $("dialog").classList.remove("playerbox");
+  $("dialog").style.width = "";
   $("dtitle").textContent = title;
   $("dbody").replaceChildren(...content.filter(Boolean));
   if (!$("dialog").open) $("dialog").showModal();
@@ -718,6 +797,7 @@ $("dclose").addEventListener("click", () => $("dialog").close());
 $("dialog").addEventListener("close", () => {
   if ($("dialog").open) return; // reopened meanwhile
   openComments = null;
+  playing = null;
   $("dbody").replaceChildren(); // stops a video being played
 });
 
@@ -726,6 +806,10 @@ try { saved = JSON.parse(localStorage.getItem("vs-filters")); } catch { /* no st
 applyFilters(saved);
 for (const id of Object.keys(FILTERS)) $(id).addEventListener("change", () => { saveFilters(); renderList(); });
 $("f-text").addEventListener("input", renderList);
+$("f-toggle").addEventListener("click", () => {
+  const open = $("f-panel").classList.toggle("open");
+  $("f-toggle").setAttribute("aria-expanded", String(open));
+});
 $("f-reset").addEventListener("click", () => { $("f-text").value = ""; applyFilters(null); saveFilters(); renderList(); });
 
 // live: comments every minute while their dialog is open, counters every 5 minutes

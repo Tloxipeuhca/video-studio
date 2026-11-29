@@ -146,7 +146,7 @@ def build_dashboard(state: dict, history: list[dict], local: list[dict], now: da
         if collected and not video.get("stale") and (not pts or pts[-1][0] < collected):
             pts.append((collected, video))
         return row | {
-            "vertical": video.get("vertical"),
+            "ratio": video.get("ratio"),
             "id": video["id"], "url": video.get("url"), "title": video.get("title"),
             "published": video.get("published"), "views": video.get("views"), "likes": video.get("likes"),
             "comments": video.get("comments"), "shares": video.get("shares"), "stale": bool(video.get("stale")),

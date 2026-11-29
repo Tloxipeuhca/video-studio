@@ -47,7 +47,8 @@ REQUEST_HEADER = "X-VS-Request"  # set by app.js: another site cannot add it wit
 MAX_BODY = 64 * 1024
 DEFAULT_PORT = 8235
 CSP = ("default-src 'self'; img-src 'self' https://i.ytimg.com https://yt3.ggpht.com "
-       "https://*.googleusercontent.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; "
+       "https://*.googleusercontent.com; frame-src https://www.youtube-nocookie.com "
+       "https://www.tiktok.com; object-src 'none'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 MEDIA_ROUTE = r"/media/([^/]{1,200})/(video|thumbnail)"
 CHUNK = 256 * 1024

@@ -23,15 +23,22 @@ Home network ─► local DNS ─────► Traefik ── private ranges �
 | Change title, description, visibility of a published video | yes | no |
 | Edit a video not yet published (time, texts, planned visibility) | `publish.json` on the server | `publish.json` on the server |
 | Copy title, description, caption, hashtags, tags | yes | yes (caption ready to paste) |
-| Play a video (click on its picture or title) | YouTube player (public or unlisted), or the server file | the server file |
+| Play a video (click on its picture or title) | YouTube player (public or unlisted), shown first | TikTok player (public) |
 | View, copy, download or edit `publish.json`; view `published.json` | yes | yes |
 
 ## Playing, filtering, sorting
 
-Clicking the picture or the title of a video opens a player. Public and unlisted videos use the
-YouTube player; private, scheduled and not yet published videos play the **file kept on the server**
-(`"video"` of `publish.json`). When both exist, two buttons switch between them. Formats a browser
-cannot decode (some `.mov` or `.mkv`) do not play.
+Clicking the picture or the title of a video opens a player, with one button per available source:
+
+1. **YouTube** (shown first): public and unlisted videos;
+2. **TikTok**: public videos;
+3. **Server file**: the file kept on the server (`"video"` of `publish.json`), the only source for
+   private, scheduled, draft and not yet published videos.
+
+The window takes the proportions of the video, as large as the screen allows. The platform players load
+from youtube-nocookie.com and tiktok.com, only once their source is shown. The TikTok player starts
+muted; it often refuses the first video of a browser session, so the page reloads it (twice at most).
+Formats a browser cannot decode (some `.mov` or `.mkv`) do not play.
 
 | Control | Choices |
 |---|---|
@@ -40,6 +47,9 @@ cannot decode (some `.mov` or `.mkv`) do not play.
 | Platform | All, YouTube, TikTok: only those lines are shown, and the sort uses their figures |
 | To answer only | videos with comments waiting for a reply |
 | Sort | Newest, 24 h progression, Views, Engagement rate ((likes + comments + shares) / views), Watched on average (YouTube), Comments to answer |
+
+On a phone (up to 640 px wide), the filters are behind the **Filters** button, the video cards are
+shorter and every window fills the screen.
 
 A video matches if one of the shown platforms matches. Videos without a value for the sort go last.
 Filters and sort are remembered by the browser (not the search).

@@ -112,11 +112,13 @@ def all_replies(svc, thread_id: str) -> list[dict]:
     return replies
 
 
-def is_vertical(player: dict) -> bool | None:
+def aspect_ratio(width, height) -> float | None:
+    """Width / height of a video, to size the player."""
     try:
-        return int(player["embedWidth"]) < int(player["embedHeight"])
-    except (KeyError, TypeError, ValueError):
+        width, height = int(width), int(height)
+    except (TypeError, ValueError):
         return None
+    return round(width / height, 4) if width > 0 and height > 0 else None
 
 
 def youtube_collect(with_comments: bool = True, svc=None) -> tuple[list[dict], list[dict], str | None]:
@@ -147,7 +149,8 @@ def youtube_collect(with_comments: bool = True, svc=None) -> tuple[list[dict], l
                 "published": v["snippet"]["publishedAt"].replace("Z", "+00:00"),
                 "privacy": v.get("status", {}).get("privacyStatus"),
                 "publish_at": v.get("status", {}).get("publishAt"),
-                "vertical": is_vertical(v.get("player") or {}),
+                "ratio": aspect_ratio((v.get("player") or {}).get("embedWidth"),
+                                      (v.get("player") or {}).get("embedHeight")),
                 "url": f"https://www.youtube.com/watch?v={v['id']}",
                 "views": int(st.get("viewCount", 0)), "likes": int(st.get("likeCount", 0)),
                 "comments": int(st.get("commentCount", 0)), "shares": None})
@@ -190,7 +193,8 @@ def youtube_thread(thread: dict, channel_id: str) -> dict:
 
 
 # ------------------------------------------------------------------------- TikTok
-TIKTOK_FIELDS = "id,title,video_description,create_time,share_url,view_count,like_count,comment_count,share_count"
+TIKTOK_FIELDS = ("id,title,video_description,create_time,share_url,view_count,like_count,comment_count,share_count,"
+                 "width,height")
 
 
 def tiktok_collect() -> list[dict]:
@@ -205,6 +209,7 @@ def tiktok_collect() -> list[dict]:
                 "title": v.get("title") or v.get("video_description") or "",
                 "published": datetime.fromtimestamp(int(v.get("create_time", 0)), timezone.utc).isoformat(),
                 "privacy": None, "url": v.get("share_url"),
+                "ratio": aspect_ratio(v.get("width"), v.get("height")),
                 "views": int(v.get("view_count", 0)), "likes": int(v.get("like_count", 0)),
                 "comments": int(v.get("comment_count", 0)), "shares": int(v.get("share_count", 0))})
         if not data.get("has_more"):

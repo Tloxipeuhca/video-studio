@@ -22,6 +22,8 @@
   <section id="videos">
     <div id="filters" class="filters">
       <input type="search" id="f-text" placeholder="Search title, folder, hashtag" aria-label="Search videos">
+      <button type="button" id="f-toggle" class="narrow" aria-expanded="false" aria-controls="f-panel">Filters</button>
+      <div id="f-panel">
       <label>Status
         <select id="f-status">
           <option value="all">All</option>
@@ -49,8 +51,11 @@
         </select>
       </label>
       <label><input type="checkbox" id="f-pending"> To answer only</label>
-      <span id="f-count" class="muted" role="status"></span>
-      <button type="button" id="f-reset">Reset</button>
+      </div>
+      <span class="fend">
+        <span id="f-count" class="muted" role="status"></span>
+        <button type="button" id="f-reset" class="icon" title="Reset" aria-label="Reset filters">&#x2715;</button>
+      </span>
     </div>
     <div id="list"></div>
   </section>
@@ -60,7 +65,7 @@
 <dialog id="dialog">
   <div class="dhead">
     <h2 id="dtitle"></h2>
-    <button type="button" id="dclose" aria-label="Close">Close</button>
+    <button type="button" id="dclose" class="icon" title="Close" aria-label="Close">&#x2715;</button>
   </div>
   <div id="dbody"></div>
 </dialog>

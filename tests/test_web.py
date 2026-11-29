@@ -294,6 +294,8 @@ def test_empty_user_list_refuses_everyone():
 def test_page_and_dashboard(web):
     status, body, headers = web("/", SIGNED)
     assert status == 200 and "app.js" in body and "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+    frames = headers["Content-Security-Policy"].split("frame-src ")[1].split(";")[0].split()
+    assert frames == ["https://www.youtube-nocookie.com", "https://www.tiktok.com"]
     status, body, _ = web("/api/dashboard", SIGNED)
     assert status == 200 and json.loads(body)["videos"][0]["title"] == "Shark"
     assert web("/healthz")[0] == 200
@@ -476,10 +478,10 @@ def test_media_stays_in_the_folder(project, name):
         studio.Studio().media(project.name, "video")
 
 
-def test_is_vertical():
-    assert collect.is_vertical({"embedWidth": "405", "embedHeight": "720"}) is True
-    assert collect.is_vertical({"embedWidth": 1280, "embedHeight": 720}) is False
-    assert collect.is_vertical({}) is None
+def test_aspect_ratio():
+    assert collect.aspect_ratio("405", "720") == 0.5625
+    assert collect.aspect_ratio(1280, 720) == 1.7778
+    assert collect.aspect_ratio(None, None) is None and collect.aspect_ratio(0, 720) is None
 
 
 # ---------------------------------------------------------------------- version
