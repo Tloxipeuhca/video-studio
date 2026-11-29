@@ -57,6 +57,13 @@ into `output/<video>.cover.jpg`.
 If the thumbnail is a frame taken from the video, also set `cover_time_ms` so that every platform
 shows the same picture.
 
+To avoid uploading an image by hand, pass `cover_at=<seconds>` to `render()` (editkit): that frame is
+held for the first 0.5 s, so that platforms propose it as cover. Then set `"cover_time_ms": 0`.
+A 3-frame (50 ms) cover was skipped by TikTok; check the proposed cover in the app before posting.
+
+The TikTok profile grid keeps only the centred 3:4 area of that frame (y 240 to 1680 of 1920): keep
+the cover text inside it (`end_card()` in `tools/montage/editkit.py` does).
+
 ## `published.json` log
 
 Filled by the scripts after each upload (id, link, date). A platform already present is never
