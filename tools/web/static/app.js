@@ -690,6 +690,17 @@ function editJson(p) {
     copyField("published.json (publication log, read only)", published, 8));
 }
 
+// --------------------------------------------------------------------- version
+async function showVersion() {
+  const v = await api("/api/version");
+  $("version").textContent = [
+    `video-studio ${v.version || "unknown version"}`,
+    v.commit ? `build ${v.commit}${v.built ? ` of ${when(v.built)}` : ""}` : "no build information",
+    v.runtime === "docker" ? "running in Docker" : "running in plain Python (no container)",
+    `started ${when(v.started)}`,
+  ].join(" · ");
+}
+
 // ----------------------------------------------------------------------- start
 function showTab(name) {
   for (const tab of ["videos", "pending"]) {
@@ -728,6 +739,7 @@ setInterval(() => {
   if (!document.hidden && !$("dialog").open) load("auto").then(loadWatch).catch(() => {});
 }, 300000);
 
+guard(null, showVersion);
 guard(null, async () => {
   await load("cached"); // immediate display of the last known values…
   await load("auto"); // …then fresh ones

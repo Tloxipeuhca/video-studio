@@ -104,6 +104,7 @@ table { width:100%; border-collapse:collapse; font-size:14px }
 th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--line) }
 th { font-size:12px; color:var(--muted) }
 .num { text-align:right; font-variant-numeric:tabular-nums }
+footer { margin-top:28px; padding-top:12px; border-top:1px solid var(--line); text-align:center }
 @media (max-width:760px) {
   .row { grid-template-columns:80px 1fr }
   .row > .stats, .row > .actions { grid-column:1 / -1; justify-content:flex-start }

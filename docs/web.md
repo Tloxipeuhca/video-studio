@@ -148,6 +148,18 @@ and only accepts rewriting the two tokens (they are renewed while the page runs)
 After a server reboot, unlock the vault: the broker answers again and the container, restarting on
 its own, comes up.
 
+## Version
+
+The bottom of the page shows what is running, for example
+*video-studio 1.0.0 · build 1a2b3c4 of 29 Nov 2026, 19:50 · running in Docker · started …*.
+
+- **Version**: the `VERSION` file at the project root; change it when you release.
+- **Build**: the commit and the time of the last `deploy_linux.ps1`; `+modified` means that
+  uncommitted changes were deployed.
+- **Running in Docker** or *in plain Python (no container)*.
+
+On the server, `docker compose ps` shows the container `video-studio-web` as *healthy*.
+
 ## Access control
 
 Every request must carry the secret header added by Traefik: calling the port directly is refused.

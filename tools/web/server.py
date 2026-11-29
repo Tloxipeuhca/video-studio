@@ -18,10 +18,12 @@ from __future__ import annotations
 import argparse
 import hmac
 import json
+import os
 import re
 import secrets
 import sys
 import traceback
+from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -31,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from studio import NeedsConfirmation, Studio  # noqa: E402  (also sets the tools/ import paths)
 
-from common import PublishError, load_secret, log, save_secret  # noqa: E402
+from common import ROOT, PublishError, load_secret, log, read_json, save_secret  # noqa: E402
 from settings import get  # noqa: E402
 
 P = "web"
@@ -49,9 +51,25 @@ CSP = ("default-src 'self'; img-src 'self' https://i.ytimg.com https://yt3.ggpht
        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 MEDIA_ROUTE = r"/media/([^/]{1,200})/(video|thumbnail)"
 CHUNK = 256 * 1024
+STARTED = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 ID = r"([A-Za-z0-9_.-]{1,128})"
+
+
+def version_info() -> dict:
+    """What is running: VERSION file, build written by deploy_linux.ps1, and Docker or plain Python."""
+    release = ROOT / "VERSION"
+    try:
+        build = read_json(ROOT / "tools" / "build.json", {}) or {}
+    except ValueError:
+        build = {}
+    return {"version": release.read_text(encoding="utf-8").strip() if release.exists() else None,
+            "commit": build.get("commit"), "built": build.get("built"),
+            "runtime": os.environ.get("VS_RUNTIME") or "python", "started": STARTED}
+
+
 ROUTES = [
+    ("GET", r"/api/version", lambda s, q: version_info()),
     ("GET", r"/api/dashboard", lambda s, q: s.dashboard(q.get("refresh", "cached"))),
     ("GET", r"/api/youtube/analytics", lambda s, q: s.analytics_videos()),
     ("GET", rf"/api/youtube/videos/{ID}/analytics", lambda s, q, i: s.analytics(i)),

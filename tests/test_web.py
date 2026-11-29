@@ -480,3 +480,23 @@ def test_is_vertical():
     assert collect.is_vertical({"embedWidth": "405", "embedHeight": "720"}) is True
     assert collect.is_vertical({"embedWidth": 1280, "embedHeight": 720}) is False
     assert collect.is_vertical({}) is None
+
+
+# ---------------------------------------------------------------------- version
+def test_version(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    monkeypatch.delenv("VS_RUNTIME", raising=False)
+    info = server.version_info()
+    assert info["version"] is None and info["commit"] is None and info["runtime"] == "python"
+    (tmp_path / "VERSION").write_text("2.3.4\n", encoding="utf-8")
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "build.json").write_text('{"commit": "abc1234", "built": "2026-11-29T19:00:00+01:00"}')
+    monkeypatch.setenv("VS_RUNTIME", "docker")
+    info = server.version_info()
+    assert (info["version"], info["commit"], info["runtime"]) == ("2.3.4", "abc1234", "docker")
+
+
+def test_version_needs_sign_in(web):
+    assert web("/api/version")[0] == 403
+    status, body, _ = web("/api/version", SIGNED)
+    assert status == 200 and json.loads(body)["started"]

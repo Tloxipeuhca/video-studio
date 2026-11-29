@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\deploy_linux.ps1 -InstallWeb      # + web page container (docs\web.md)
 #
 # Sent: tools/, assets/, docs/, tests/, requirements*.txt, pytest.ini, README.md, .env.example, .env
-#       and the files of the web container (Dockerfile, compose.yaml, .dockerignore)
+#       and the files of the web container (Dockerfile, compose.yaml, .dockerignore, VERSION)
 #       .env is the machine configuration: the same file serves the PC and the server.
 # Never sent: secrets/, private/, .venv, videos (see push_video.ps1).
 param([string]$Target = "", [switch]$InstallTimer, [switch]$InstallWeb, [switch]$SkipTests)
@@ -17,8 +17,18 @@ $pre = ssh $Target "for c in python3 ffmpeg ffprobe gopass; do command -v `$c >/
 if ($pre -match "MISSING") { $pre | Write-Host -ForegroundColor Yellow; throw "System prerequisites missing on $Target" }
 Write-Host "OK"
 
+# shown at the bottom of the web page: which commit was deployed, and when ("+modified": uncommitted changes)
+$commit = "unknown"
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    $commit = "$(git -C $Root rev-parse --short HEAD)"
+    if (git -C $Root status --porcelain) { $commit += "+modified" }
+}
+$build = @{ commit = $commit; built = (Get-Date -Format "yyyy-MM-ddTHH:mm:sszzz") } | ConvertTo-Json -Compress
+[IO.File]::WriteAllText((Join-Path $Root "tools\build.json"), $build)   # UTF-8 without BOM
+Write-Host "Version $((Get-Content (Join-Path $Root 'VERSION') -Raw).Trim()), build $commit"
+
 Write-Host "`n=== Uploading the code ===" -ForegroundColor Cyan
-$paths = @("tools", "assets", "docs", "tests", "requirements.txt", "requirements-dev.txt", "pytest.ini", "README.md", ".env", ".env.example", "Dockerfile", "compose.yaml", ".dockerignore") |
+$paths = @("tools", "assets", "docs", "tests", "requirements.txt", "requirements-dev.txt", "pytest.ini", "README.md", ".env", ".env.example", "Dockerfile", "compose.yaml", ".dockerignore", "VERSION") |
     Where-Object { Test-Path (Join-Path $Root $_) }
 Send-Tar -Target $Target -Paths $paths -Exclude @("__pycache__", "*.pyc", "tools/bench/results")
 Invoke-Remote $Target "chmod 600 .env && grep -E '^VS_(SECRETS|GOPASS)' .env"
