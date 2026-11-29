@@ -21,6 +21,7 @@ Editing PC (Windows or Linux)                   Publishing server (Linux, always
                                                  secrets in gopass ──► YouTube / TikTok
                                                  systemd timer (6 h): statistics ──► stats/index.html
   open_stats.ps1 / reply_comment.ps1  ◄──ssh──── page, YouTube comments to answer
+  browser  ◄──https, sign-in───────────────────── live web page (docs/web.md)
 ```
 
 - **Editing**: any machine with FFmpeg and Python. Timings are similar on Windows and Linux
@@ -39,6 +40,7 @@ video-studio/
 ├─ tools/
 │  ├─ publish/          YouTube / TikTok publishing, secret storage, self-test
 │  ├─ stats/            statistics collection, summary page, replies to comments
+│  ├─ web/              live web page: visibility, comments, edits
 │  ├─ deploy/           server deployment, video upload, authorization tunnel, systemd units
 │  ├─ secrets/          initial copy of the secrets into gopass
 │  └─ bench/            editing performance test
@@ -77,4 +79,5 @@ video-studio/
 | [docs/platforms.md](docs/platforms.md) | Creating the YouTube and TikTok apps and getting the credentials |
 | [docs/metadata.md](docs/metadata.md) | `publish.json` format, scheduling, thumbnail rules |
 | [docs/statistics.md](docs/statistics.md) | YouTube and TikTok statistics, summary page, replying to comments |
+| [docs/web.md](docs/web.md) | Live web page behind a sign-in: visibility, comments and replies, edits; Cloudflare, Traefik and Authentik setup |
 | [tools/publish/README.md](tools/publish/README.md) | Publishing commands and options |

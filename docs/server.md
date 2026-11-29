@@ -60,6 +60,9 @@ powershell -ExecutionPolicy Bypass -File tools\deploy\push_video.ps1 videos\2026
   **Without `schedule`, nothing is published automatically**: only by hand with `run.py`.
 - TikTok in `inbox` mode: at the scheduled time the video lands as a **draft** in the app; it only
   becomes public once confirmed in TikTok. YouTube publishes directly.
+- The TikTok draft arrives without caption or cover. Caption and hashtags (5 at most) to the PC
+  clipboard: `powershell -ExecutionPolicy Bypass -File tools\deploy\tiktok_caption.ps1 videos\2026-11-28_xxx`.
+- Live page (visibility, comments, replies, edits): see [web.md](web.md).
 - Statistics and comments: `tools\deploy\open_stats.ps1` and `tools\deploy\reply_comment.ps1`
   (see [statistics.md](statistics.md)).
 - Timer logs: `ssh $VS_SERVER "journalctl --user -u video-studio-publish -n 50"`.
@@ -79,7 +82,28 @@ account). The new token is written straight into gopass on the server. Needed wh
 `selftest.py --online` reports a rejected token, when the TikTok refresh token expires (date shown
 by `selftest.py`), or after adding a scope.
 
-## 5. Tests
+## 5. Troubleshooting: `No owner key found` when writing a token
+
+Applies to the gopass **age** backend with a passphrase-protected identity. Reading still works
+(the age agent decrypts), but writing also needs the public key of the identity: gopass caches it
+for **30 hours** (`<cache dir>/gopass/age-identity-recipients/identity`), then asks for the
+passphrase again, which a timer cannot answer.
+
+To restore writes, write any entry from an interactive terminal, with the same command as
+`VS_GOPASS_CMD`, then delete it:
+
+```bash
+ssh -t <server> "<gopass command> generate -f <prefix>/_probe 16 && <gopass command> rm -f <prefix>/_probe"
+```
+
+This only lasts 30 hours. To keep writes working, a user timer on the server can renew the date of
+that cache file every few hours (`touch -c`), **only while it is newer than the identities file**.
+It works around the expiry chosen by gopass, so it is not installed by `deploy_linux.ps1`.
+Without it, YouTube publishing keeps working (the refreshed access token
+is simply not saved), but TikTok stops once its access token expires (24 h): its refresh token is
+never used when the new one cannot be stored.
+
+## 6. Tests
 
 | Test | Where | Command |
 |---|---|---|

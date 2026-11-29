@@ -26,6 +26,7 @@ __pycache__/
 /stats/
 tools/bench/results/
 .publish.lock
+.tiktok-token.lock
 
 # Misc
 /_to_delete/

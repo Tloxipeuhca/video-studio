@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from html import escape
 
 PLATFORM = {"youtube": "YouTube", "tiktok": "TikTok"}
+ACCOUNT_ID = "@account"  # history lines holding account counters rather than a video
 
 
 def fmt(n) -> str:
@@ -71,6 +72,13 @@ def render(state: dict, history: list[dict]) -> str:
         tiles.append(f'<div class="tile"><div class="label">{PLATFORM[plat]}</div>'
                      f'<div class="value">{fmt(sum(v["views"] for v in vs))}</div>'
                      f'<div class="sub">views · {len(vs)} video(s) · {fmt(sum(v["likes"] for v in vs))} likes'
+                     f'{" · " + fmt_delta(d24) + " in 24 h" if d24 else ""}</div></div>')
+    for plat, acc in state.get("accounts", {}).items():
+        d24 = delta_24h(series(history, plat, ACCOUNT_ID), "followers")
+        tiles.append(f'<div class="tile"><div class="label">{PLATFORM[plat]} followers</div>'
+                     f'<div class="value">{fmt(acc["followers"])}</div>'
+                     f'<div class="sub">following {fmt(acc["following"])} · {fmt(acc["likes"])} likes in total · '
+                     f'{fmt(acc["videos"])} public video(s)'
                      f'{" · " + fmt_delta(d24) + " in 24 h" if d24 else ""}</div></div>')
     todo = [c for c in comments if not c["answered"]]
     tiles.append(f'<div class="tile"><div class="label">YouTube comments to answer</div>'

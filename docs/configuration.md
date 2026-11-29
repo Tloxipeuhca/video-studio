@@ -21,9 +21,14 @@ over `.env` (handy for a one-off test).
 | `VS_SECRETS_BACKEND` | where publishing happens (server) | `gopass` (recommended) or `files` (`secrets/` folder, clear text) | `gopass` |
 | `VS_GOPASS_PREFIX` | server, `push_secrets.py` | Entry prefix: `<vault mount>/<folder>` | `vault-low/video-studio` |
 | `VS_GOPASS_CMD` | server, `push_secrets.py` | Command used instead of `gopass`, e.g. a wrapper selecting the vault profile. Empty: `gopass` from PATH | `bash /opt/vault/vault-ctl.sh gopass` |
-| `VS_TIKTOK_SCOPES` | server (TikTok authorization) | Permissions requested from TikTok; add `video.list` for statistics ([statistics.md](statistics.md)) | `user.info.basic,video.publish,video.upload` |
+| `VS_TIKTOK_SCOPES` | server (TikTok authorization) | Permissions requested from TikTok; add `video.list,user.info.stats` for statistics ([statistics.md](statistics.md)) | `user.info.basic,video.publish,video.upload` |
 | `VS_CHROME_PATH` | PC (OAuth authorizations) | Chrome used for the authorization pages | `C:\Program Files\Google\Chrome\Application\chrome.exe` |
 | `VS_CHROME_PROFILE` | PC (OAuth authorizations) | Chrome profile signed in to the project's Google account (`chrome://version`) | `Profile 2` |
+| `VS_WEB_HOST` | server (web page) | Public name of the page ([web.md](web.md)) | `videos.example.com` |
+| `VS_WEB_LOCAL_HOST` | server (web page) | Optional local name, no sign-in, private network only | `videos.local` |
+| `VS_WEB_BIND` | server (web page) | Listening address, the one through which the proxy reaches the server | `192.168.1.10` |
+| `VS_WEB_PORT` | server (web page) | Listening port | `8235` |
+| `VS_WEB_USERS` | server (web page) | Authentik user names or e-mails allowed, comma separated; empty: nobody | `alice` |
 
 Format: `KEY=value`, one per line; `#` for comments; optional quotes; no variable expansion
 (backslashes in Windows paths are kept as they are).
@@ -39,6 +44,7 @@ Under `VS_GOPASS_PREFIX`, each entry holds the compact JSON of one secret, read 
 | `<prefix>/youtube/token` | YouTube token (with refresh token) | yes, on every refresh |
 | `<prefix>/tiktok/app` | `{"client_key": "...", "client_secret": "..."}` | no |
 | `<prefix>/tiktok/token` | TikTok tokens and expiry dates | yes, every 24 h |
+| `<prefix>/web/proxy` | Secret shared with the reverse proxy, created on the server by `server.py --init` | no |
 
 Initial copy from a `secrets/` folder: `py tools\secrets\push_secrets.py --apply`.
 Check on the server: `.venv/bin/python tools/publish/selftest.py --online`.

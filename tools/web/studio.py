@@ -1,0 +1,643 @@
+"""Data and actions behind the web page (server.py): videos with their visibility, comments, edits.
+
+Statistics come from tools/stats (latest.json, history.jsonl), refreshed on demand; comments are read
+live from the YouTube Data API. Everything that changes something goes through the Studio class.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+import threading
+import time
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools" / "publish"))
+sys.path.insert(0, str(ROOT / "tools" / "stats"))
+
+import collect  # noqa: E402
+import reply  # noqa: E402
+from caption import limit_hashtags  # noqa: E402
+from common import (PublishError, caption_for, log, parse_schedule, read_json,  # noqa: E402
+                    single_instance)
+from render import ACCOUNT_ID, delta_24h, series  # noqa: E402
+
+P = "web"
+REFRESH_AUTO = 300   # seconds: automatic refresh of the counters (YouTube quota)
+REFRESH_FORCE = 15   # seconds: minimum delay between two manual refreshes
+ANALYTICS_TTL = 3600  # seconds: watch statistics move slowly (days of delay)
+ANALYTICS_RETRY = 60
+ANALYTICS_VIDEOS = 50  # most recent videos whose end-of-video retention is read
+ANALYTICS_START = "2020-01-01"
+ANALYTICS_METRICS = ("views", "engagedViews", "estimatedMinutesWatched", "averageViewDuration",
+                     "averageViewPercentage", "subscribersGained", "shares", "likes")
+TIMER_PLATFORMS = ("youtube", "tiktok")  # platforms published by the systemd timer (run.py default)
+PRIVACY = ("public", "unlisted", "private")
+TIKTOK_PRIVACY = {"PUBLIC_TO_EVERYONE": ("public", "Public"), "SELF_ONLY": ("private", "Only me"),
+                  "MUTUAL_FOLLOW_FRIENDS": ("restricted", "Friends"),
+                  "FOLLOWER_OF_CREATOR": ("restricted", "Followers")}
+
+
+class NeedsConfirmation(PublishError):
+    """The change has a consequence that the user must accept first."""
+
+
+class AnalyticsUnavailable(PublishError):
+    """Watch statistics cannot be read (missing permission or API)."""
+
+
+def parse_date(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt.astimezone() if dt.tzinfo is None else dt
+
+
+# ------------------------------------------------------------------- visibility
+def visibility(platform: str, entry: dict | None, video: dict | None, meta: dict | None,
+               platform_ok: bool, now: datetime) -> dict:
+    """Who can see a video on a platform.
+
+    entry: line of published.json; video: what the platform API returned; meta: publish.json.
+    state: public | unlisted | private | restricted | scheduled | draft | planned | none | unknown
+    """
+    def out(state: str, label: str, detail: str = "") -> dict:
+        return {"state": state, "label": label, "detail": detail}
+
+    if video:
+        if platform == "youtube":
+            privacy, at = video.get("privacy"), parse_date(video.get("publish_at"))
+            if privacy == "private" and at and at > now:
+                return out("scheduled", "Scheduled", f"private until {at.astimezone():%Y-%m-%d %H:%M}")
+            labels = {"public": "Public", "unlisted": "Unlisted", "private": "Private"}
+            if privacy in labels:
+                return out(privacy, labels[privacy], "link only" if privacy == "unlisted" else "")
+            return out("unknown", "Unknown visibility")
+        return out("public", "Public")  # TikTok video.list returns public videos only
+
+    if entry:
+        if platform == "youtube":
+            if not platform_ok:
+                return out("unknown", "Published", "YouTube could not be read")
+            if entry.get("id"):
+                return out("unknown", "Not found", "deleted, or not listed yet")
+            return out("unknown", "Published", "by hand, not matched on the channel")
+        if platform == "tiktok":
+            if entry.get("mode") == "inbox":
+                return out("draft", "Draft sent",
+                           "not public: finish in the TikTok app" if platform_ok else "TikTok could not be read")
+            if entry.get("privacy") in TIKTOK_PRIVACY:
+                state, label = TIKTOK_PRIVACY[entry["privacy"]]
+                return out(state, label, "as sent; not in the public list" if state == "public" else "")
+            return out("unknown", "Published", "not in the public list")
+        return out("unknown", "Published", "visibility not tracked")
+
+    meta = meta or {}
+    pm = meta.get(platform) or {}
+    if platform == "youtube":
+        planned = f"will be {pm.get('privacy', 'public')}"
+    elif pm.get("mode", "direct") == "inbox":
+        planned = "will arrive as a draft"
+    else:
+        planned = f"will be {TIKTOK_PRIVACY.get(pm.get('privacy', 'SELF_ONLY'), ('', 'Only me'))[1].lower()}"
+    if not meta.get("schedule") or platform not in TIMER_PLATFORMS:
+        return out("none", "Not published", f"no schedule, {planned}")
+    try:
+        at = parse_schedule(meta["schedule"])
+    except PublishError:
+        return out("unknown", "Not published", "invalid schedule date")
+    if at <= now:
+        return out("planned", "Due", f"the server publishes within 15 min, {planned}")
+    return out("planned", "Planned", f"{at:%Y-%m-%d %H:%M}, {planned}")
+
+
+# -------------------------------------------------------------------- dashboard
+def build_dashboard(state: dict, history: list[dict], local: list[dict], now: datetime) -> dict:
+    """One item per video project (plus the platform videos matched to no project)."""
+    failed = set(state.get("failed", []))
+    comments = state.get("comments", [])
+    pending = [c for c in comments if not c.get("answered")]
+    matched: dict[tuple[str, str], list[dict]] = {}
+    orphans = []
+    for v in state.get("videos", []):
+        match = collect.match_youtube if v["platform"] == "youtube" else collect.match_tiktok
+        folder = match(v, local) or v.get("folder")
+        if folder and any(lv["folder"] == folder for lv in local):
+            matched.setdefault((folder, v["platform"]), []).append(v)
+        else:
+            orphans.append(v)
+
+    def platform_row(platform: str, entry, video, meta) -> dict:
+        row = {"platform": platform, **visibility(platform, entry, video, meta, platform not in failed, now)}
+        if not video:
+            return row | {"url": (entry or {}).get("url")}
+        pts = series(history, platform, video["id"])
+        collected = parse_date(state.get("collected_at"))
+        if collected and not video.get("stale") and (not pts or pts[-1][0] < collected):
+            pts.append((collected, video))
+        return row | {
+            "id": video["id"], "url": video.get("url"), "title": video.get("title"),
+            "published": video.get("published"), "views": video.get("views"), "likes": video.get("likes"),
+            "comments": video.get("comments"), "shares": video.get("shares"), "stale": bool(video.get("stale")),
+            "delta24": delta_24h(pts, "views"), "trend": [p[1]["views"] for p in pts[-40:]],
+            "pending": sum(1 for c in pending if platform == "youtube" and c["video_id"] == video["id"])}
+
+    items = []
+    for lv in local:
+        meta, published = lv.get("meta") or {}, lv.get("published") or {}
+        rows = []
+        for platform in ("youtube", "tiktok", "instagram"):
+            videos = matched.get((lv["folder"], platform), [])
+            entry = published.get(platform)
+            if platform == "instagram" and not entry:
+                continue
+            for video in videos or [None]:
+                rows.append(platform_row(platform, entry, video, meta))
+        youtube_id = next((r.get("id") for r in rows if r["platform"] == "youtube" and r.get("id")), None)
+        dates = [r["published"] for r in rows if r.get("published")]
+        text, _ = limit_hashtags(caption_for(meta, "tiktok"))
+        items.append({
+            "folder": lv["folder"], "title": lv["title"] or lv["folder"], "youtube_id": youtube_id,
+            "date": min(dates) if dates else (meta.get("schedule") or lv["folder"][:10]),
+            "schedule": meta.get("schedule"), "tiktok_caption": text,
+            "unpublished": any(not published.get(p) for p in TIMER_PLATFORMS),
+            "platforms": rows})
+    for v in orphans:
+        items.append({
+            "folder": None, "title": v.get("title") or "(untitled)", "date": v.get("published"),
+            "youtube_id": v["id"] if v["platform"] == "youtube" else None, "schedule": None,
+            "tiktok_caption": None, "unpublished": False,
+            "platforms": [platform_row(v["platform"], None, v, None)]})
+    items.sort(key=lambda i: i["date"] or "", reverse=True)
+
+    videos = state.get("videos", [])
+    totals = {}
+    for platform in ("youtube", "tiktok"):
+        vs = [v for v in videos if v["platform"] == platform]
+        if vs:
+            deltas = [r.get("delta24") for i in items for r in i["platforms"]
+                      if r["platform"] == platform and r.get("delta24")]
+            totals[platform] = {"views": sum(v["views"] for v in vs), "likes": sum(v["likes"] for v in vs),
+                                "videos": len(vs), "delta24": sum(deltas)}
+    accounts = {}
+    for platform, counters in (state.get("accounts") or {}).items():
+        accounts[platform] = counters | {
+            "delta24": delta_24h(series(history, platform, ACCOUNT_ID), "followers")}
+    titles = {v["id"]: v.get("title") for v in videos if v["platform"] == "youtube"}
+    todo = [c | {"video_title": titles.get(c["video_id"], c["video_id"])}
+            for c in sorted(pending, key=lambda c: c.get("published") or "", reverse=True)]
+    return {"collected_at": state.get("collected_at"), "errors": state.get("errors", []),
+            "totals": totals, "accounts": accounts, "videos": items, "pending": todo,
+            "comments_total": len(comments), "timezone": now.astimezone().tzname()}
+
+
+# --------------------------------------------------------------------- comments
+def comment_view(resource: dict, channel_id: str) -> dict:
+    s = resource["snippet"]
+    return {"id": resource["id"], "author": s.get("authorDisplayName", "?"),
+            "avatar": s.get("authorProfileImageUrl"),
+            "text": s.get("textDisplay") or s.get("textOriginal", ""),
+            "published": s.get("publishedAt"), "edited": s.get("updatedAt") != s.get("publishedAt"),
+            "likes": int(s.get("likeCount", 0)),
+            "mine": (s.get("authorChannelId") or {}).get("value") == channel_id}
+
+
+def check_text(text) -> str:
+    if not isinstance(text, str):
+        raise PublishError("Missing text.")
+    return reply.check_text(text)
+
+
+def report_rows(response: dict) -> list[dict]:
+    names = [h["name"] for h in response.get("columnHeaders", [])]
+    return [dict(zip(names, row)) for row in response.get("rows") or []]
+
+
+def end_ratio(retention: list[dict]):
+    """Share of views still watching at the very end (above 1 when the end is replayed)."""
+    if not retention:
+        return None
+    last = max(retention, key=lambda r: r["elapsedVideoTimeRatio"])
+    return last["audienceWatchRatio"] if last["elapsedVideoTimeRatio"] >= 0.99 else None
+
+
+def check_meta(meta, folder: Path, current: dict) -> None:
+    """Refuses a publish.json that the publisher could not use, or that points outside the folder."""
+    def fail(message: str):
+        raise PublishError(f"Invalid publish.json: {message}.")
+
+    if not isinstance(meta, dict):
+        fail("a JSON object is expected")
+    title = meta.get("title")
+    if not isinstance(title, str) or not title.strip() or len(title) > 100:
+        fail('"title" needs 1 to 100 characters')
+    for key in ("description", "caption", "language", "schedule", "video", "thumbnail", "cover_url"):
+        if key in meta and not isinstance(meta[key], str):
+            fail(f'"{key}" must be a text')
+    for key in ("tags", "hashtags"):
+        if key in meta and not (isinstance(meta[key], list) and all(isinstance(x, str) for x in meta[key])):
+            fail(f'"{key}" must be a list of texts')
+    sections = [meta]
+    for platform in ("youtube", "tiktok", "instagram"):
+        if platform in meta:
+            if not isinstance(meta[platform], dict):
+                fail(f'"{platform}" must be an object')
+            sections.append(meta[platform])
+    if (meta.get("youtube") or {}).get("privacy", "public") not in PRIVACY:
+        fail('"youtube.privacy" must be public, unlisted or private')
+    if not meta.get("video"):
+        fail('"video" is missing')
+    # the publisher uploads these files: they must belong to the video folder
+    for section in sections:
+        for key in ("video", "thumbnail"):
+            name = section.get(key)
+            if name is None:
+                continue
+            if not isinstance(name, str) or not (folder / name).resolve().is_relative_to(folder.resolve()):
+                fail(f'"{key}" must be a file of the video folder')
+    if meta["video"] != current.get("video") and not (folder / meta["video"]).is_file():
+        fail(f'video file not found: {meta["video"]}')
+
+
+def file_version(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+def write_meta(path: Path, meta: dict) -> None:
+    """Writes publish.json atomically, marked as modified on the server."""
+    # push_video.ps1 refuses to overwrite a file carrying a mark it does not have
+    meta["edited_on_server"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def check_schedule(schedule: str, published: dict, confirmed) -> None:
+    at = parse_schedule(schedule)
+    missing = [p for p in TIMER_PLATFORMS if p not in published]
+    if missing and at <= datetime.now(timezone.utc) and not confirmed:
+        raise NeedsConfirmation(f"This date has passed: the server will publish on {', '.join(missing)} "
+                                "within 15 minutes.")
+
+
+class Studio:
+    def __init__(self, youtube_factory=None, analytics_factory=None):
+        """The factories return API services (tests); real APIs by default."""
+        self._factory = youtube_factory
+        self._analytics_factory = analytics_factory
+        self._analytics_cache: dict[str, tuple[float, dict]] = {}
+        self._analytics_lock = threading.Lock()
+        self._credentials = None
+        self._channel_id = None
+        self._auth_lock = threading.Lock()
+        self._collect_lock = threading.Lock()
+        self._state_lock = threading.Lock()
+
+    # ------------------------------------------------------------------ YouTube
+    def youtube(self):
+        """A new service per call (httplib2 is not thread-safe), with credentials kept in memory."""
+        if self._factory:
+            return self._factory()
+        from googleapiclient.discovery import build
+        return build("youtube", "v3", credentials=self._creds(), cache_discovery=False)
+
+    def _creds(self, scope: str | None = None):
+        """Credentials in memory; reloaded when expired, or when they lack a scope granted since."""
+        import youtube
+        with self._auth_lock:
+            if not (self._credentials and self._credentials.valid) or (
+                    scope and scope not in (self._credentials.scopes or [])):
+                self._credentials = youtube.get_credentials()
+            return self._credentials
+
+    def channel_id(self, svc) -> str:
+        if not self._channel_id:
+            self._channel_id = svc.channels().list(part="id", mine=True).execute()["items"][0]["id"]
+        return self._channel_id
+
+    # ---------------------------------------------------------------- dashboard
+    def state(self) -> dict:
+        return read_json(collect.STATS / "latest.json", {}) or {}
+
+    def refresh(self, max_age: int) -> None:
+        with self._collect_lock:  # simultaneous requests share one collection
+            last = parse_date(self.state().get("collected_at"))
+            if last and (datetime.now(timezone.utc) - last).total_seconds() < max_age:
+                return
+            try:
+                svc = self.youtube()
+            except Exception as e:  # noqa: BLE001 - collect() reports it, TikTok is still read
+                log(P, f"YouTube unavailable: {e}")
+                svc = None
+            collect.collect(history=False, svc=svc)
+
+    def dashboard(self, refresh: str = "cached") -> dict:
+        if refresh == "force":
+            self.refresh(REFRESH_FORCE)
+        elif refresh == "auto" or not self.state():
+            self.refresh(REFRESH_AUTO)
+        return build_dashboard(self.state(), collect.load_history(), collect.local_videos(),
+                               datetime.now(timezone.utc))
+
+    # ----------------------------------------------------------------- comments
+    def comments(self, video_id: str) -> dict:
+        """Every comment thread of a video, read live."""
+        svc = self.youtube()
+        channel = self.channel_id(svc)
+        threads, entries, token = [], [], None
+        for _ in range(10):
+            page = svc.commentThreads().list(part="snippet,replies", videoId=video_id, maxResults=100,
+                                             order="time", textFormat="plainText", pageToken=token).execute()
+            for th in page.get("items", []):
+                replies = (th.get("replies") or {}).get("comments", [])
+                if int(th["snippet"].get("totalReplyCount", 0)) > len(replies):
+                    replies = collect.all_replies(svc, th["snippet"]["topLevelComment"]["id"])
+                    th["replies"] = {"comments": replies}
+                entry = collect.youtube_thread(th, channel)
+                entries.append(entry)
+                top = th["snippet"]["topLevelComment"]
+                threads.append({
+                    "id": top["id"], "answered": entry["answered"],
+                    "can_reply": th["snippet"].get("canReply", True),
+                    "comment": comment_view(top, channel),
+                    "replies": sorted((comment_view(r, channel) for r in replies),
+                                      key=lambda c: c["published"] or "")})
+            token = page.get("nextPageToken")
+            if not token:
+                break
+        self._store_comments(video_id, entries)
+        return {"video_id": video_id, "threads": threads, "truncated": bool(token)}
+
+    def _store_comments(self, video_id: str, entries: list[dict]) -> None:
+        """Keeps latest.json (pending counters, reply.py) in line with what was just read."""
+        with self._state_lock:
+            state = self.state()
+            if not any(v["id"] == video_id for v in state.get("videos", [])):
+                return
+            others = [c for c in state.get("comments", []) if c["video_id"] != video_id]
+            state["comments"] = others + entries
+            collect.write_state(state)
+
+    def reply(self, thread_id: str, text) -> dict:
+        text = check_text(text)
+        res = reply.post_reply(thread_id, text, self.youtube())
+        with self._state_lock:
+            state = self.state()
+            for c in state.get("comments", []):
+                if c["id"] == thread_id:
+                    c["answered"] = True
+                    c["replies"] = int(c.get("replies") or 0) + 1
+                    collect.write_state(state)
+        return {"id": res.get("id")}
+
+    def _own_comment(self, svc, comment_id: str) -> None:
+        items = svc.comments().list(part="snippet", id=comment_id).execute().get("items", [])
+        if not items:
+            raise PublishError("Comment not found.")
+        author = (items[0]["snippet"].get("authorChannelId") or {}).get("value")
+        if author != self.channel_id(svc):
+            raise PublishError("Only the comments of your own channel can be changed.")
+
+    def edit_comment(self, comment_id: str, text) -> dict:
+        text = check_text(text)
+        svc = self.youtube()
+        self._own_comment(svc, comment_id)
+        svc.comments().update(part="snippet", body={"id": comment_id,
+                                                    "snippet": {"textOriginal": text}}).execute()
+        return {"id": comment_id}
+
+    def delete_comment(self, comment_id: str) -> dict:
+        svc = self.youtube()
+        self._own_comment(svc, comment_id)
+        svc.comments().delete(id=comment_id).execute()
+        return {"id": comment_id}
+
+    # ----------------------------------------------------------- YouTube videos
+    def _video_resource(self, svc, video_id: str) -> dict:
+        items = svc.videos().list(part="snippet,status", id=video_id).execute().get("items", [])
+        if not items or items[0]["snippet"].get("channelId") != self.channel_id(svc):
+            raise PublishError("Video not found on your channel.")
+        return items[0]
+
+    def video(self, video_id: str) -> dict:
+        v = self._video_resource(self.youtube(), video_id)
+        return {"id": video_id, "title": v["snippet"].get("title", ""),
+                "description": v["snippet"].get("description", ""),
+                "privacy": v["status"].get("privacyStatus"), "publish_at": v["status"].get("publishAt")}
+
+    def update_video(self, video_id: str, changes: dict) -> dict:
+        """Title, description and visibility. Only the modified part is sent: the API replaces it whole."""
+        svc = self.youtube()
+        current = self._video_resource(svc, video_id)
+        snippet = {k: current["snippet"][k] for k in
+                   ("title", "description", "tags", "categoryId", "defaultLanguage", "defaultAudioLanguage")
+                   if k in current["snippet"]}
+        status = {k: current["status"][k] for k in
+                  ("privacyStatus", "publishAt", "embeddable", "license", "publicStatsViewable",
+                   "selfDeclaredMadeForKids", "containsSyntheticMedia") if k in current["status"]}
+        parts = {}
+        title = changes.get("title")
+        if title is not None:
+            title = str(title).strip()
+            if not title or len(title) > 100 or "<" in title or ">" in title:
+                raise PublishError("The title needs 1 to 100 characters, without < or >.")
+            if title != snippet.get("title"):
+                snippet["title"] = title
+                parts["snippet"] = snippet
+        description = changes.get("description")
+        if description is not None:
+            description = str(description).replace("\r\n", "\n")
+            if len(description.encode("utf-8")) > 5000 or "<" in description or ">" in description:
+                raise PublishError("The description is limited to 5000 bytes, without < or >.")
+            if description != snippet.get("description", ""):
+                snippet["description"] = description
+                parts["snippet"] = snippet
+        privacy = changes.get("privacy")
+        if privacy is not None:
+            if privacy not in PRIVACY:
+                raise PublishError("Unknown visibility.")
+            if privacy != status.get("privacyStatus"):
+                status["privacyStatus"] = privacy
+                status.pop("publishAt", None)  # a manual change cancels the scheduled release
+                parts["status"] = status
+        if not parts:
+            return {"changed": []}
+        svc.videos().update(part=",".join(parts), body={"id": video_id, **parts}).execute()
+        with self._state_lock:
+            state = self.state()
+            for v in state.get("videos", []):
+                if v["platform"] == "youtube" and v["id"] == video_id:
+                    v["title"] = snippet.get("title", v["title"])
+                    if "status" in parts:
+                        v["privacy"], v["publish_at"] = status["privacyStatus"], None
+                    collect.write_state(state)
+        return {"changed": sorted(parts)}
+
+    # --------------------------------------------------------- watch statistics
+    def analytics_service(self):
+        if self._analytics_factory:
+            return self._analytics_factory()
+        from googleapiclient.discovery import build
+
+        import youtube
+        creds = self._creds(youtube.ANALYTICS_SCOPE)
+        if youtube.ANALYTICS_SCOPE not in (creds.scopes or []):
+            raise AnalyticsUnavailable(
+                "Watch statistics need one more YouTube permission: enable \"YouTube Analytics API\" in "
+                "Google Cloud, then run tools\\deploy\\auth_tunnel.ps1 youtube on the PC.")
+        return build("youtubeAnalytics", "v2", credentials=creds, cache_discovery=False)
+
+    def _report(self, svc, metrics, dimensions: str, videos: str, **extra) -> list[dict]:
+        return report_rows(svc.reports().query(
+            ids="channel==MINE", startDate=ANALYTICS_START, endDate=date.today().isoformat(),
+            metrics=",".join(metrics), dimensions=dimensions, filters=f"video=={videos}", **extra).execute())
+
+    def _retention(self, svc, video_id: str) -> list[dict]:
+        return self._report(svc, ("audienceWatchRatio", "relativeRetentionPerformance"),
+                            "elapsedVideoTimeRatio", video_id)
+
+    def _cached(self, key: str, read) -> dict:
+        """One collection per hour; a refusal is explained and retried after a minute."""
+        with self._analytics_lock:
+            expires, value = self._analytics_cache.get(key, (0, {}))
+            if time.monotonic() < expires:
+                return value
+            try:
+                value = {"available": True, **read(self.analytics_service())}
+                ttl = ANALYTICS_TTL
+            except Exception as e:  # noqa: BLE001 - the page stays usable without these figures
+                status = getattr(getattr(e, "resp", None), "status", None)
+                if status:
+                    reason = f"YouTube Analytics refused (HTTP {status}): {getattr(e, 'reason', '')}"
+                elif isinstance(e, PublishError):
+                    reason = str(e)
+                else:
+                    reason = "Watch statistics could not be read: see the server log."
+                log(P, f"analytics: {e}")
+                value, ttl = {"available": False, "reason": reason}, ANALYTICS_RETRY
+            self._analytics_cache[key] = (time.monotonic() + ttl, value)
+            return value
+
+    def _youtube_ids(self) -> list[str]:
+        videos = [v for v in self.state().get("videos", []) if v["platform"] == "youtube"]
+        return [v["id"] for v in sorted(videos, key=lambda v: v.get("published") or "", reverse=True)]
+
+    def analytics_videos(self) -> dict:
+        """Summary of every YouTube video: average percentage watched, share still there at the end."""
+        def read(svc):
+            ids = self._youtube_ids()[:200]
+            if not ids:
+                return {"videos": {}}
+            rows = self._report(svc, ANALYTICS_METRICS, "video", ",".join(ids), sort="-views", maxResults=200)
+            videos = {r.pop("video"): r for r in rows}
+            for video_id in ids[:ANALYTICS_VIDEOS]:
+                if video_id in videos:
+                    videos[video_id]["endRatio"] = end_ratio(self._retention(svc, video_id))
+            return {"videos": videos}
+        return self._cached("*", read)
+
+    def analytics(self, video_id: str) -> dict:
+        """Detailed watch statistics of one video."""
+        if video_id not in self._youtube_ids():
+            raise PublishError("Video not found on your channel.")
+
+        def read(svc):
+            summary = self._report(svc, ANALYTICS_METRICS, "video", video_id, sort="-views", maxResults=1)
+            retention = self._retention(svc, video_id)
+            return {
+                "summary": summary[0] if summary else None, "endRatio": end_ratio(retention),
+                "retention": retention,
+                "sources": self._report(svc, ("views", "estimatedMinutesWatched"),
+                                        "insightTrafficSourceType", video_id, sort="-views"),
+                "countries": self._report(svc, ("views", "estimatedMinutesWatched", "averageViewPercentage"),
+                                          "country", video_id, sort="-views")[:10]}
+        return self._cached(video_id, read)
+
+    # ----------------------------------------------------------------- projects
+    def _project(self, folder: str) -> tuple[Path, dict, dict]:
+        # compared with the existing folders: a name from the browser never builds a path by itself
+        for lv in collect.local_videos():
+            if lv["folder"] == folder:
+                path = collect.ROOT / "videos" / folder / "publish.json"
+                return path, lv["meta"], lv["published"]
+        raise PublishError("Unknown video folder.")
+
+    def project(self, folder: str) -> dict:
+        path, meta, published = self._project(folder)
+        text, dropped = limit_hashtags(caption_for(meta, "tiktok"))
+        return {"tiktok_text": text, "tiktok_dropped": dropped,
+                "youtube_tags": (meta.get("youtube") or {}).get("tags") or meta.get("tags", []),
+                "json": path.read_text(encoding="utf-8-sig"), "version": file_version(path),
+                "published_json": published, "folder": folder, "title": meta.get("title", ""), "description": meta.get("description", ""),
+                "caption": meta.get("caption", ""), "hashtags": meta.get("hashtags", []),
+                "schedule": meta.get("schedule", ""),
+                "youtube_privacy": (meta.get("youtube") or {}).get("privacy", "public"),
+                "published": sorted(published)}
+
+    def update_project(self, folder: str, changes: dict) -> dict:
+        """Planned publication (publish.json). Videos already published are not modified by this."""
+        with single_instance(collect.ROOT / ".publish.lock") as got:
+            if not got:
+                raise PublishError("A publishing run is in progress: try again in a few minutes.")
+            path, _, published = self._project(folder)
+            meta = read_json(path)
+            before = json.dumps(meta, sort_keys=True)
+            for key, limit in (("title", 100), ("description", 5000), ("caption", 2200)):
+                if key in changes:
+                    value = str(changes[key]).replace("\r\n", "\n").strip()
+                    if len(value) > limit or (key == "title" and not value):
+                        raise PublishError(f"Invalid {key} ({limit} characters at most"
+                                           f"{', not empty' if key == 'title' else ''}).")
+                    if value != meta.get(key, ""):
+                        meta[key] = value
+            if "hashtags" in changes:
+                tags = [t if t.startswith("#") else f"#{t}"
+                        for t in str(changes["hashtags"]).replace(",", " ").split()]
+                if tags != meta.get("hashtags", []):
+                    meta["hashtags"] = tags
+            if "youtube_privacy" in changes:
+                privacy = changes["youtube_privacy"]
+                if privacy not in PRIVACY:
+                    raise PublishError("Unknown visibility.")
+                if privacy != (meta.get("youtube") or {}).get("privacy", "public"):
+                    meta.setdefault("youtube", {})["privacy"] = privacy
+            if "schedule" in changes:
+                schedule = str(changes["schedule"] or "").strip()
+                if schedule != meta.get("schedule", ""):
+                    if not schedule:
+                        meta.pop("schedule", None)
+                    else:
+                        check_schedule(schedule, published, changes.get("confirm_past"))
+                        meta["schedule"] = schedule
+            if json.dumps(meta, sort_keys=True) == before:
+                return {"changed": False}
+            write_meta(path, meta)
+            return {"changed": True}
+
+    def update_project_json(self, folder: str, changes: dict) -> dict:
+        """Whole publish.json typed on the page. "version" is the one that was displayed."""
+        with single_instance(collect.ROOT / ".publish.lock") as got:
+            if not got:
+                raise PublishError("A publishing run is in progress: try again in a few minutes.")
+            path, current, published = self._project(folder)
+            if changes.get("version") != file_version(path):
+                raise PublishError("publish.json changed since it was opened: reload it before saving.")
+            try:
+                meta = json.loads(changes.get("json") or "")
+            except (TypeError, json.JSONDecodeError) as e:
+                raise PublishError(f"Not valid JSON: {e}.") from None
+            check_meta(meta, path.parent, current)
+            if meta == current:
+                return {"changed": False}
+            if meta.get("schedule"):
+                schedule_changed = meta["schedule"] != current.get("schedule")
+                check_schedule(meta["schedule"], published,
+                               changes.get("confirm_past") or not schedule_changed)
+            write_meta(path, meta)
+            return {"changed": True}

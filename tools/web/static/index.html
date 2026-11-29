@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>video-studio</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>video-studio</h1>
+  <span id="updated" class="muted">Loading…</span>
+  <button id="refresh" type="button">Refresh</button>
+</header>
+<main>
+  <div id="errors"></div>
+  <div id="tiles" class="tiles"></div>
+  <nav>
+    <button type="button" id="tab-videos" class="tab active">Videos</button>
+    <button type="button" id="tab-pending" class="tab">To answer <span id="pending-count" class="count">0</span></button>
+  </nav>
+  <section id="videos"></section>
+  <section id="pending" hidden></section>
+</main>
+<dialog id="dialog">
+  <div class="dhead">
+    <h2 id="dtitle"></h2>
+    <button type="button" id="dclose" aria-label="Close">Close</button>
+  </div>
+  <div id="dbody"></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>

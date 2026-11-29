@@ -5,9 +5,11 @@
 #
 # Sent: publish.json and output\ (final video, thumbnails), without output\archive.
 # Never sent: source\ (heavy and not needed to publish). published.json: only if the server has none.
+# A publish.json modified on the web page is not overwritten: the script stops and shows how to fetch
+#   it. -Force overwrites it anyway.
 # -Schedule writes "schedule" into publish.json (server local time if no time zone) before sending:
 #           the server timer publishes at that time. Without "schedule", publishing is manual only.
-param([Parameter(Mandatory = $true)][string]$Folder, [string]$Schedule = "", [string]$Target = "")
+param([Parameter(Mandatory = $true)][string]$Folder, [string]$Schedule = "", [string]$Target = "", [switch]$Force)
 . "$PSScriptRoot\common.ps1"
 if (-not $Target) { $Target = $DefaultTarget }
 
@@ -20,6 +22,19 @@ if (-not (Test-Path $meta)) { throw "publish.json missing in $full" }
 $json = Get-Content $meta -Raw -Encoding UTF8 | ConvertFrom-Json
 $video = Join-Path $full $json.video
 if (-not (Test-Path $video)) { throw "Video not found: $video" }
+
+# "edited_on_server" is set by the web page: a local file without the same value is older
+$mark = ssh $Target "grep -o 'edited_on_server.*' '$RemoteDir/$rel/publish.json' 2>/dev/null || true"
+if ($LASTEXITCODE -ne 0) { throw "Could not reach $Target" }
+if (-not $Force -and "$mark" -match '(\d{4}-\d\d-\d\dT[0-9:+.\-]+)') {
+    $edited = $Matches[1]
+    # read as text: ConvertFrom-Json would turn the date into a DateTime
+    if (-not (Get-Content $meta -Raw -Encoding UTF8).Contains($edited)) {
+        throw ("publish.json was modified on the web page ($edited). Fetch it first:`n" +
+               "  scp `"${Target}:$RemoteDir/$rel/publish.json`" `"$meta`"`n" +
+               "or run again with -Force to replace the server version.")
+    }
+}
 
 if ($Schedule) {
     [void][datetime]::Parse($Schedule)   # format check before writing
@@ -41,3 +56,5 @@ Send-Tar -Target $Target -Paths $paths -Exclude @("$rel/output/archive")
 Invoke-Remote $Target ".venv/bin/python tools/publish/run.py '$rel' --dry-run"
 Write-Host "`nOn the server. Publishing: automatic at the 'schedule' time, or manual:" -ForegroundColor Green
 Write-Host "  ssh $Target `"cd $RemoteDir && .venv/bin/python tools/publish/run.py '$rel'`""
+Write-Host "TikTok draft: copy its caption to the clipboard with"
+Write-Host "  powershell -ExecutionPolicy Bypass -File tools\deploy\tiktok_caption.ps1 $Folder"

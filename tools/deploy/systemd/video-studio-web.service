@@ -1,0 +1,16 @@
+[Unit]
+Description=video-studio: web page (videos, visibility, comments)
+After=network-online.target
+# keep retrying: the Docker network the page listens on may appear after boot
+StartLimitIntervalSec=0
+
+[Service]
+# @VS_SERVER_DIR@ is replaced at install time by deploy_linux.ps1 -InstallWeb (value from .env)
+WorkingDirectory=@VS_SERVER_DIR@
+ExecStart=@VS_SERVER_DIR@/.venv/bin/python tools/web/server.py
+Restart=on-failure
+RestartSec=15
+Nice=5
+
+[Install]
+WantedBy=default.target

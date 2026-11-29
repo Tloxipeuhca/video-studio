@@ -95,10 +95,13 @@ def is_due(meta: dict, now: datetime | None = None) -> bool:
 
 
 class single_instance:
-    """Lock preventing two simultaneous publishing runs (tokens rewritten at the same time). No-op on Windows."""
+    """Lock between processes (publishing runs, token refresh). No-op on Windows.
 
-    def __init__(self, path: Path):
-        self.path, self.fh = path, None
+    Entering returns False if the lock is already held; blocking=True waits for it instead.
+    """
+
+    def __init__(self, path: Path, blocking: bool = False):
+        self.path, self.blocking, self.fh = path, blocking, None
 
     def __enter__(self) -> bool:
         try:
@@ -107,7 +110,7 @@ class single_instance:
             return True
         self.fh = open(self.path, "w")
         try:
-            fcntl.flock(self.fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(self.fh, fcntl.LOCK_EX | (0 if self.blocking else fcntl.LOCK_NB))
             return True
         except OSError:
             return False

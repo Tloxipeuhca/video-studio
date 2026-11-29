@@ -11,14 +11,17 @@ video-studio-stats. Output files (stats/ folder, excluded from Git):
   index.html      the summary page (self-contained, no external resource)
 
 YouTube: statistics and comments with the current token (youtube.readonly / force-ssl).
-TikTok : needs the video.list scope (Display API product); skipped with a message otherwise.
+TikTok : videos need the video.list scope, account counters (followers) need user.info.stats;
+each part is skipped with a message otherwise.
 TikTok comment contents are not available through the public API: only their number is collected.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -27,7 +30,7 @@ sys.path.insert(0, str(ROOT / "tools" / "publish"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from common import PublishError, log, read_json  # noqa: E402
-from render import render  # noqa: E402
+from render import ACCOUNT_ID, render  # noqa: E402
 
 STATS = ROOT / "stats"
 P = "stats"
@@ -46,6 +49,7 @@ def local_videos() -> list[dict]:
         pub = read_json(meta_path.with_name("published.json"), {}) or {}
         out.append({"folder": meta_path.parent.name, "title": meta.get("title", ""),
                     "caption": meta.get("caption") or meta.get("title", ""),
+                    "meta": meta, "published": pub,
                     "youtube_id": (pub.get("youtube") or {}).get("id"),
                     "tiktok_id": (pub.get("tiktok") or {}).get("id"),
                     "tiktok_at": (pub.get("tiktok") or {}).get("uploadedAt")})
@@ -80,10 +84,38 @@ def match_tiktok(video: dict, local: list[dict]) -> str | None:
     return candidates[0]["folder"] if candidates else None
 
 
+def match_youtube(video: dict, local: list[dict]) -> str | None:
+    """Links a YouTube video to a project folder: by id, otherwise (published by hand, no id) by title."""
+    for lv in local:
+        if lv["youtube_id"] == video["id"]:
+            return lv["folder"]
+    title = "".join(ch for ch in video.get("title", "").lower() if ch.isalnum())
+    for lv in local:
+        entry = (lv.get("published") or {}).get("youtube")
+        if title and entry and not entry.get("id"):
+            if title == "".join(ch for ch in lv["title"].lower() if ch.isalnum()):
+                return lv["folder"]
+    return None
+
+
 # ------------------------------------------------------------------------ YouTube
-def youtube_collect(with_comments: bool = True) -> tuple[list[dict], list[dict], str | None]:
-    import youtube
-    svc = youtube.service()
+def all_replies(svc, thread_id: str) -> list[dict]:
+    """Every reply of a thread: commentThreads only returns a few of them."""
+    replies, token = [], None
+    for _ in range(10):
+        page = svc.comments().list(part="snippet", parentId=thread_id, maxResults=100,
+                                   textFormat="plainText", pageToken=token).execute()
+        replies += page.get("items", [])
+        token = page.get("nextPageToken")
+        if not token:
+            break
+    return replies
+
+
+def youtube_collect(with_comments: bool = True, svc=None) -> tuple[list[dict], list[dict], str | None]:
+    if svc is None:
+        import youtube
+        svc = youtube.service()
     ch = svc.channels().list(part="id,contentDetails,snippet", mine=True).execute()["items"][0]
     channel_id = ch["id"]
     uploads = ch["contentDetails"]["relatedPlaylists"]["uploads"]
@@ -106,6 +138,7 @@ def youtube_collect(with_comments: bool = True) -> tuple[list[dict], list[dict],
                 "platform": "youtube", "id": v["id"], "title": v["snippet"]["title"],
                 "published": v["snippet"]["publishedAt"].replace("Z", "+00:00"),
                 "privacy": v.get("status", {}).get("privacyStatus"),
+                "publish_at": v.get("status", {}).get("publishAt"),
                 "url": f"https://www.youtube.com/watch?v={v['id']}",
                 "views": int(st.get("viewCount", 0)), "likes": int(st.get("likeCount", 0)),
                 "comments": int(st.get("commentCount", 0)), "shares": None})
@@ -118,7 +151,12 @@ def youtube_collect(with_comments: bool = True) -> tuple[list[dict], list[dict],
                                              maxResults=100, order="time", textFormat="plainText",
                                              pageToken=token).execute()
             for th in page.get("items", []):
-                comments.append(youtube_thread(th, channel_id))
+                entry = youtube_thread(th, channel_id)
+                included = len((th.get("replies") or {}).get("comments", []))
+                if not entry["answered"] and entry["replies"] > included:
+                    th["replies"] = {"comments": all_replies(svc, entry["id"])}
+                    entry = youtube_thread(th, channel_id)
+                comments.append(entry)
             token = page.get("nextPageToken")
             if not token:
                 break
@@ -166,13 +204,28 @@ def tiktok_collect() -> list[dict]:
     return videos
 
 
+TIKTOK_ACCOUNT_FIELDS = ("follower_count", "following_count", "likes_count", "video_count")
+
+
+def tiktok_account() -> dict:
+    import tiktok
+    user = tiktok.user_info(",".join(TIKTOK_ACCOUNT_FIELDS))
+    return {"followers": int(user.get("follower_count", 0)), "following": int(user.get("following_count", 0)),
+            "likes": int(user.get("likes_count", 0)), "videos": int(user.get("video_count", 0))}
+
+
 # ------------------------------------------------------------------------ history
-def append_history(videos: list[dict], ts: str) -> None:
+def append_history(videos: list[dict], ts: str, accounts: dict | None = None) -> None:
+    """One line per video, plus one per account (id ACCOUNT_ID) for the follower history."""
     STATS.mkdir(exist_ok=True)
     with (STATS / "history.jsonl").open("a", encoding="utf-8") as fh:
         for v in videos:
+            if v.get("stale"):  # previous values kept after a failed call: not a new sample
+                continue
             fh.write(json.dumps({"ts": ts, "platform": v["platform"], "id": v["id"], "views": v["views"],
                                  "likes": v["likes"], "comments": v["comments"], "shares": v["shares"]}) + "\n")
+        for platform, counters in (accounts or {}).items():
+            fh.write(json.dumps({"ts": ts, "platform": platform, "id": ACCOUNT_ID} | counters) + "\n")
 
 
 def load_history() -> list[dict]:
@@ -182,18 +235,36 @@ def load_history() -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def collect(with_comments: bool = True) -> dict:
+def write_state(state: dict) -> None:
+    """Atomic: the timer and the web page may read latest.json while it is being written."""
+    STATS.mkdir(exist_ok=True)
+    tmp = STATS / f"latest.json.{os.getpid()}.{threading.get_ident()}.tmp"
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, STATS / "latest.json")
+
+
+def collect(with_comments: bool = True, history: bool = True, svc=None) -> dict:
+    """history=False: only refreshes latest.json (web page); history.jsonl keeps its 6 h rhythm.
+
+    A platform that fails keeps its previous videos, flagged "stale", and is listed in "failed".
+    """
     ts = now_utc().isoformat()
     local = local_videos()
-    videos, comments, errors = [], [], []
+    previous = read_json(STATS / "latest.json", {}) or {}
+    videos, comments, errors, failed = [], [], [], []
+    channel_id = previous.get("channel_id")
     try:
-        yv, comments, _ = youtube_collect(with_comments)
+        yv, comments, channel_id = youtube_collect(with_comments, svc)
+        if not with_comments:
+            comments = previous.get("comments", [])
         for v in yv:
-            v["folder"] = next((lv["folder"] for lv in local if lv["youtube_id"] == v["id"]), None)
+            v["folder"] = match_youtube(v, local)
         videos += yv
         log(P, f"YouTube: {len(yv)} video(s), {len(comments)} comment(s).")
     except Exception as e:  # noqa: BLE001 - one failing platform must not stop the other
         errors.append(f"YouTube: {e}")
+        failed.append("youtube")
+        comments = previous.get("comments", [])
         log(P, f"YouTube: ERROR {e}")
     try:
         tv = tiktok_collect()
@@ -204,19 +275,37 @@ def collect(with_comments: bool = True) -> dict:
     except PublishError as e:
         msg = str(e)
         if "scope" in msg.lower():
-            msg = ("video.list scope missing: enable Display API in the TikTok app, add it to "
+            msg = ("video.list scope missing: add it to the TikTok app Scopes and to "
                    "VS_TIKTOK_SCOPES, then run auth_tunnel.ps1 tiktok")
         errors.append(f"TikTok: {msg}")
+        failed.append("tiktok")
         log(P, f"TikTok: {msg}")
     except Exception as e:  # noqa: BLE001
         errors.append(f"TikTok: {e}")
+        failed.append("tiktok")
         log(P, f"TikTok: ERROR {e}")
+    videos += [v | {"stale": True} for v in previous.get("videos", []) if v["platform"] in failed]
 
-    if videos:
-        append_history(videos, ts)
-    state = {"collected_at": ts, "videos": videos, "comments": comments, "errors": errors}
-    STATS.mkdir(exist_ok=True)
-    (STATS / "latest.json").write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+    accounts = {}
+    try:
+        accounts["tiktok"] = tiktok_account()
+        log(P, f"TikTok: {accounts['tiktok']['followers']} follower(s).")
+    except PublishError as e:
+        msg = str(e)
+        if "scope" in msg.lower():
+            msg = ("user.info.stats scope missing: add it to the TikTok app Scopes and to "
+                   "VS_TIKTOK_SCOPES, then run auth_tunnel.ps1 tiktok")
+        errors.append(f"TikTok account: {msg}")
+        log(P, f"TikTok account: {msg}")
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"TikTok account: {e}")
+        log(P, f"TikTok account: ERROR {e}")
+
+    if history and (accounts or any(not v.get("stale") for v in videos)):
+        append_history(videos, ts, accounts)
+    state = {"collected_at": ts, "videos": videos, "comments": comments, "accounts": accounts, "errors": errors,
+             "failed": failed, "channel_id": channel_id}
+    write_state(state)
     return state
 
 
@@ -235,7 +324,7 @@ def main() -> int:
     out = STATS / "index.html"
     out.write_text(render(state, load_history()), encoding="utf-8")
     log(P, f"Page: {out}")
-    return 1 if state.get("errors") and not state.get("videos") else 0
+    return 1 if state.get("errors") and all(v.get("stale") for v in state.get("videos", [])) else 0
 
 
 if __name__ == "__main__":

@@ -40,6 +40,9 @@ On console.cloud.google.com, with the project's Google account.
 5. **Authorize**: `tools\deploy\auth_tunnel.ps1 youtube`, open the printed address, pick the account,
    then Advanced → Go to *your app* (unsafe). This warning is normal for a personal app.
 
+Optional, for the watch statistics of the [web page](web.md): also enable *YouTube Analytics API*
+and add `yt-analytics.readonly` in Data access, then authorize again.
+
 Limits: 100 uploads per day. Public from the first upload, no audit. A custom thumbnail requires a
 verified phone (YouTube Studio → Settings → Channel → Feature eligibility).
 
@@ -54,9 +57,9 @@ private when posting.
 4. **Products**:
    - **Login Kit** → platform **Desktop** → redirect URI `http://127.0.0.1:*/callback/` (exactly, with `*` as the port: the script picks a free port between 47821 and 47825).
    - **Content Posting API** → enable **Direct Post**.
-   - **Display API** (statistics): see [statistics.md](statistics.md).
 5. **Scopes**: `user.info.basic`, `video.publish`, `video.upload` (added by Login Kit and Content Posting API).
-   They must match `VS_TIKTOK_SCOPES` in `.env`.
+   For statistics, **Add scopes** → `video.list`, `user.info.stats` (see [statistics.md](statistics.md)).
+   The list must match `VS_TIKTOK_SCOPES` in `.env`.
 6. **Credentials**: entry `tiktok/app` = `{"client_key": "...", "client_secret": "..."}`.
 7. **Authorize**: `tools\deploy\auth_tunnel.ps1 tiktok`, then `selftest.py --online` on the server to check.
 

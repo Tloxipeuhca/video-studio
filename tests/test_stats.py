@@ -71,6 +71,17 @@ def test_render_page():
     assert "http" not in html.split("<style>")[1].split("</style>")[0]     # no external resource
 
 
+def test_account_followers(tmp_path, monkeypatch):
+    monkeypatch.setattr(collect, "STATS", tmp_path)
+    counters = {"followers": 40, "following": 3, "likes": 90, "videos": 2}
+    collect.append_history([], "2026-11-25T12:00:00+00:00", {"tiktok": counters})
+    collect.append_history([], "2026-11-26T12:00:00+00:00", {"tiktok": counters | {"followers": 52}})
+    state = {"collected_at": "2026-11-26T12:00:00+00:00", "videos": [], "comments": [], "errors": [],
+             "accounts": {"tiktok": counters | {"followers": 52}}}
+    html = render.render(state, collect.load_history())
+    assert "TikTok followers" in html and ">52<" in html and "+12" in html
+
+
 def test_render_empty():
     html = render.render({"collected_at": "", "videos": [], "comments": [], "errors": []}, [])
     assert "No video collected" in html

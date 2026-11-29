@@ -26,6 +26,10 @@ KEYS = {
     "tiktok_app.json": "tiktok/app",
     "tiktok.token.json": "tiktok/token",
 }
+# Secrets generated on the server itself: not copied from the PC, not needed to publish
+SERVER_KEYS = {
+    "web.proxy.json": "web/proxy",
+}
 DEFAULT_PREFIX = "video-studio"
 NOT_FOUND_HINTS = ("not in the password store", "not found", "does not exist", "no such",
                    "entry is not", "failed to retrieve")
@@ -84,9 +88,10 @@ class GopassStore:
         self.timeout = timeout
 
     def key(self, name: str) -> str:
-        if name not in KEYS:
+        entry = KEYS.get(name) or SERVER_KEYS.get(name)
+        if not entry:
             raise SecretError(f"Unknown secret: {name}")
-        return f"{self.prefix}/{KEYS[name]}"
+        return f"{self.prefix}/{entry}"
 
     def _run(self, args: list[str], payload: bytes | None = None):
         try:
@@ -110,6 +115,9 @@ class GopassStore:
         r = self._run(["cat", key], payload=text.encode("utf-8"))
         if r.returncode != 0:
             err = r.stderr.decode("utf-8", "replace").strip()
+            if "no owner key" in err.lower():
+                err += ("\nWith an age passphrase-protected identity, gopass needs the passphrase again "
+                        "30 h after it last cached the public key (see docs/server.md, troubleshooting).")
             raise SecretError(f"Cannot write gopass entry {key}: {err or f'exit code {r.returncode}'}")
 
     def remove_raw(self, key: str) -> None:

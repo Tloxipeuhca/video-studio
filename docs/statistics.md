@@ -5,6 +5,9 @@ and builds a summary page, `stats/index.html`: totals, a table of the videos wit
 change and views trend, and the YouTube comments, those waiting for an answer first. YouTube
 comments can be answered from the PC.
 
+The same information, live and with the replies, is on the [web page](web.md). The static page below
+remains available without it.
+
 ## Viewing
 
 From the PC:
@@ -40,7 +43,7 @@ TikTok comments cannot be read or answered: the public API gives no access to th
 | Platform | Counters | Comments | Prerequisite |
 |---|---|---|---|
 | YouTube | views, likes, comment count (no shares through the API) | text, author, date, likes, and **answered or not**; replies from the PC | none: current token (`youtube.readonly`, `youtube.force-ssl`) |
-| TikTok | views, likes, comments, shares | count only (contents not available through the public API) | **Display API** product and `video.list` scope (see below) |
+| TikTok | per video: views, likes, comments, shares; account: followers, following, total likes, public videos | count only (contents not available through the public API) | `video.list` and `user.info.stats` scopes (see below) |
 
 A YouTube comment is "answered" when the account replied to it or wrote it. The "Open on YouTube"
 link opens the video on that comment. TikTok counters can lag by several hours.
@@ -51,13 +54,15 @@ final video).
 
 ## Enabling TikTok statistics (once)
 
-1. developers.tiktok.com → the app → **Add products** → **Display API**.
-2. Check that the `video.list` scope appears in Scopes (add it to the Sandbox too if needed).
-3. In `.env`: `VS_TIKTOK_SCOPES=user.info.basic,video.publish,video.upload,video.list`.
+1. developers.tiktok.com → the app (Sandbox if that is the one in use) → **Scopes** →
+   **Add scopes** → `video.list` and `user.info.stats`. No extra product is needed.
+2. **Apply changes**.
+3. In `.env`: `VS_TIKTOK_SCOPES=user.info.basic,video.publish,video.upload,video.list,user.info.stats`
+   (the same list as the app's Scopes).
 4. Deploy, then authorize again:
-   `tools\deploy\deploy_linux.ps1 -SkipTests`, then `tools\deploy\auth_tunnel.ps1 tiktok`.
+   `tools\deploy\deploy_linux.ps1`, then `tools\deploy\auth_tunnel.ps1 tiktok`.
 
-Until then, the page shows "video.list scope missing" and only YouTube.
+Until then, the page shows "scope missing" messages. `video.list` returns public videos only.
 
 ## Files (on the server, `stats/`, excluded from Git)
 

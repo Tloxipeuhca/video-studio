@@ -23,9 +23,9 @@ import webbrowser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from common import (video_for, PublishError, caption_for, die, load_meta, load_secret, log,
+from common import (ROOT, video_for, PublishError, caption_for, die, load_meta, load_secret, log,
                     platform_meta, published_entry, record, resolve_cover, save_secret,
-                    LOOPBACK, free_port, setup_auth_browser)
+                    single_instance, LOOPBACK, free_port, setup_auth_browser)
 
 P = "tiktok"
 API = "https://open.tiktokapis.com/v2"
@@ -39,8 +39,8 @@ REDIRECT_PORTS = (47821, 47822, 47823, 47824, 47825)
 def _scopes() -> str:
     """Must match the TikTok app scopes exactly (otherwise a "scope" error).
 
-    video.list (statistics, tools/stats) requires the Display API product in the TikTok app:
-    add it to VS_TIKTOK_SCOPES in .env once the product is enabled, then authorize again.
+    Statistics (tools/stats) need video.list and user.info.stats: add them in the app's Scopes
+    section, then to VS_TIKTOK_SCOPES in .env, then authorize again.
     """
     from settings import get
     return get("VS_TIKTOK_SCOPES") or "user.info.basic,video.publish,video.upload"
@@ -133,16 +133,34 @@ def authorize() -> dict:
     return tok
 
 
-def get_token() -> str:
+def _stored_token() -> dict:
     tok = load_secret(TOKEN_NAME, required=False)
     if not tok:
         raise PublishError("No TikTok token: run \"python tools/publish/tiktok.py --auth-only\".")
-    now = datetime.now(timezone.utc)
-    if now < datetime.fromisoformat(tok["expires_at"]):
+    return tok
+
+
+def _valid(tok: dict) -> bool:
+    return datetime.now(timezone.utc) < datetime.fromisoformat(tok["expires_at"])
+
+
+def get_token() -> str:
+    tok = _stored_token()
+    if _valid(tok):
         return tok["access_token"]
+    # Publishing, statistics and the web page run in parallel: only one of them may refresh
+    with single_instance(ROOT / ".tiktok-token.lock", blocking=True):
+        tok = _stored_token()  # may have been refreshed while waiting
+        return tok["access_token"] if _valid(tok) else _refresh(tok)
+
+
+def _refresh(tok: dict) -> str:
+    now = datetime.now(timezone.utc)
     if now >= datetime.fromisoformat(tok["refresh_expires_at"]):
         raise PublishError("Refresh token expired: run --auth-only again.")
     app = load_secret(APP_NAME)
+    # TikTok may replace the refresh token: never refresh if the new one cannot be stored
+    save_secret(TOKEN_NAME, tok)
     data = _check(_requests().post(f"{API}/oauth/token/", timeout=60, data={
         "client_key": app["client_key"], "client_secret": app["client_secret"],
         "grant_type": "refresh_token", "refresh_token": tok["refresh_token"]}))
@@ -154,6 +172,13 @@ def api(path: str, body: dict | None = None) -> dict:
         "Authorization": f"Bearer {get_token()}",
         "Content-Type": "application/json; charset=UTF-8"})
     return _check(r).get("data", {})
+
+
+def user_info(fields: str) -> dict:
+    """Account information (GET endpoint); the counters need the user.info.stats scope."""
+    r = _requests().get(f"{API}/user/info/", params={"fields": fields}, timeout=60,
+                        headers={"Authorization": f"Bearer {get_token()}"})
+    return _check(r).get("data", {}).get("user", {})
 
 
 # ------------------------------------------------------------------- publishing
@@ -218,9 +243,12 @@ def publish(video: Path, meta: dict, *, private: bool = False, dry_run: bool = F
     publish_id, upload_url = init["publish_id"], init["upload_url"]
     _upload(upload_url, video, info)
 
-    for _ in range(120):  # 10 minutes
+    status = None
+    for i in range(120):  # at least 10 minutes
         st = api("post/publish/status/fetch/", {"publish_id": publish_id})
-        status = st.get("status")
+        previous, status = status, st.get("status")
+        if status != previous or i % 12 == 0:  # on every change, and about once a minute
+            log(P, f"Status: {status} (publish_id {publish_id})")
         if status == "PUBLISH_COMPLETE":
             ids = st.get("publicaly_available_post_id") or st.get("publicly_available_post_id") or []
             url = f"https://www.tiktok.com/@{uname}/video/{ids[0]}" if ids else None
@@ -233,7 +261,8 @@ def publish(video: Path, meta: dict, *, private: bool = False, dry_run: bool = F
         if status == "FAILED":
             raise PublishError(f"TikTok failure: {st.get('fail_reason')}")
         time.sleep(5)
-    raise PublishError("TikTok processing took too long (10 min).")
+    raise PublishError(f"TikTok processing took too long (last status {status}, publish_id {publish_id}). "
+                       "Check the TikTok app before publishing again.")
 
 
 # --------------------------------------------------------------------------- CLI

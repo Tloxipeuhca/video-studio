@@ -31,6 +31,8 @@ SCOPES = [
     "https://www.googleapis.com/auth/youtube.readonly",
     "https://www.googleapis.com/auth/youtube.force-ssl",
 ]
+# Optional (watch statistics of the web page): requested when authorizing, never required to publish
+ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
 # Local ports for the authorization redirect: fixed, and accepted by Chrome
 # (a random port may hit a blocked one, e.g. 6666 -> ERR_UNSAFE_PORT)
 AUTH_PORTS = (47811, 47812, 47813, 47814, 47815)
@@ -40,7 +42,12 @@ CHUNK_SIZE = 8 * 1024 * 1024
 
 
 # --------------------------------------------------------------------------- auth
-def get_credentials():
+def get_credentials(authorize: bool = False):
+    """Valid credentials, refreshed if needed.
+
+    authorize=True (--auth-only) allows waiting for a new authorization on a server without a
+    display; otherwise such a run would hang forever, holding the publishing lock.
+    """
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
@@ -48,20 +55,32 @@ def get_credentials():
     creds = None
     info = load_secret(TOKEN_NAME, required=False)
     if info:
-        creds = Credentials.from_authorized_user_info(info, SCOPES)
+        # the granted scopes are kept: passing only SCOPES would drop the optional one at refresh
+        creds = Credentials.from_authorized_user_info(info, info.get("scopes") or SCOPES)
         if not set(SCOPES).issubset(set(creds.scopes or [])):
             log(P, "New permissions required: authorizing again.")
+            creds = None
+        elif authorize and ANALYTICS_SCOPE not in creds.scopes:
+            log(P, "Adding the watch statistics permission: authorizing again.")
             creds = None
     if creds and creds.valid:
         return creds
     if creds and creds.expired and creds.refresh_token:
         try:
             creds.refresh(Request())
-            save_secret(TOKEN_NAME, json.loads(creds.to_json()))
-            return creds
         except Exception as exc:
-            log(P, f"Token refresh failed ({exc}): new authorization.")
-    flow = InstalledAppFlow.from_client_config(client_config(), SCOPES)
+            log(P, f"Token refresh failed ({exc}).")
+        else:
+            # Google keeps the same refresh token: not saving the new access token loses nothing
+            try:
+                save_secret(TOKEN_NAME, json.loads(creds.to_json()))
+            except PublishError as exc:
+                log(P, f"WARNING: refreshed token not saved, continuing with it. {exc}")
+            return creds
+    if headless() and not authorize:
+        raise PublishError("New YouTube authorization needed: run tools\\deploy\\auth_tunnel.ps1 youtube "
+                           "on the PC.")
+    flow = InstalledAppFlow.from_client_config(client_config(), SCOPES + [ANALYTICS_SCOPE])
     setup_auth_browser()
     port = free_port(AUTH_PORTS, P)
     if headless():
@@ -176,7 +195,7 @@ def main() -> None:
     a = ap.parse_args()
     try:
         if a.auth_only:
-            get_credentials()
+            get_credentials(authorize=True)
             log(P, "Authorization OK.")
             return
         if not a.video:
