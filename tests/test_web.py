@@ -492,10 +492,12 @@ def test_version(tmp_path, monkeypatch):
     assert info["version"] is None and info["commit"] is None and info["runtime"] == "python"
     (tmp_path / "VERSION").write_text("2.3.4\n", encoding="utf-8")
     (tmp_path / "tools").mkdir()
-    (tmp_path / "tools" / "build.json").write_text('{"commit": "abc1234", "built": "2026-11-29T19:00:00+01:00"}')
+    assert server.version_info()["version"] == "2.3.4"  # no build information yet
+    (tmp_path / "tools" / "build.json").write_text(
+        '{"version": "2.3.57", "commit": "abc1234", "built": "2026-11-29T19:00:00+01:00"}')
     monkeypatch.setenv("VS_RUNTIME", "docker")
     info = server.version_info()
-    assert (info["version"], info["commit"], info["runtime"]) == ("2.3.4", "abc1234", "docker")
+    assert (info["version"], info["commit"], info["runtime"]) == ("2.3.57", "abc1234", "docker")
 
 
 def test_version_needs_sign_in(web):

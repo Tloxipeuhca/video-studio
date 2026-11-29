@@ -58,13 +58,15 @@ ID = r"([A-Za-z0-9_.-]{1,128})"
 
 
 def version_info() -> dict:
-    """What is running: VERSION file, build written by deploy_linux.ps1, and Docker or plain Python."""
+    """What is running: version and build written by deploy_linux.ps1 (without them, the major.minor of
+    the VERSION file), and Docker or plain Python."""
     release = ROOT / "VERSION"
     try:
         build = read_json(ROOT / "tools" / "build.json", {}) or {}
     except ValueError:
         build = {}
-    return {"version": release.read_text(encoding="utf-8").strip() if release.exists() else None,
+    base = release.read_text(encoding="utf-8").strip() if release.exists() else None
+    return {"version": build.get("version") or base,
             "commit": build.get("commit"), "built": build.get("built"),
             "runtime": os.environ.get("VS_RUNTIME") or "python", "started": STARTED}
 

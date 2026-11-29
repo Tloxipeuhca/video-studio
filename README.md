@@ -37,7 +37,7 @@ video-studio/
 ├─ .env.example         configuration template (copy to .env, excluded from Git)
 ├─ requirements.txt     Python dependencies (requirements-dev.txt: tests)
 ├─ Dockerfile, compose.yaml   web page container (docs/web.md)
-├─ VERSION              version shown at the bottom of the web page
+├─ VERSION              major.minor of the web page version (the last number counts the commits)
 ├─ docs/                documentation
 ├─ tools/
 │  ├─ publish/          YouTube / TikTok publishing, secret storage, self-test

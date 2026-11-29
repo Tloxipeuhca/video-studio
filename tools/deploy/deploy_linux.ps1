@@ -17,15 +17,18 @@ $pre = ssh $Target "for c in python3 ffmpeg ffprobe gopass; do command -v `$c >/
 if ($pre -match "MISSING") { $pre | Write-Host -ForegroundColor Yellow; throw "System prerequisites missing on $Target" }
 Write-Host "OK"
 
-# shown at the bottom of the web page: which commit was deployed, and when ("+modified": uncommitted changes)
+# shown at the bottom of the web page. Version: VERSION (major.minor) + number of commits, so every
+# commit increments it. Build: the deployed commit and the time ("+modified": uncommitted changes).
+$version = (Get-Content (Join-Path $Root "VERSION") -Raw).Trim()
 $commit = "unknown"
 if (Get-Command git -ErrorAction SilentlyContinue) {
+    $version += ".$(git -C $Root rev-list --count HEAD)"
     $commit = "$(git -C $Root rev-parse --short HEAD)"
     if (git -C $Root status --porcelain) { $commit += "+modified" }
 }
-$build = @{ commit = $commit; built = (Get-Date -Format "yyyy-MM-ddTHH:mm:sszzz") } | ConvertTo-Json -Compress
+$build = @{ version = $version; commit = $commit; built = (Get-Date -Format "yyyy-MM-ddTHH:mm:sszzz") } | ConvertTo-Json -Compress
 [IO.File]::WriteAllText((Join-Path $Root "tools\build.json"), $build)   # UTF-8 without BOM
-Write-Host "Version $((Get-Content (Join-Path $Root 'VERSION') -Raw).Trim()), build $commit"
+Write-Host "Version $version, build $commit"
 
 Write-Host "`n=== Uploading the code ===" -ForegroundColor Cyan
 $paths = @("tools", "assets", "docs", "tests", "requirements.txt", "requirements-dev.txt", "pytest.ini", "README.md", ".env", ".env.example", "Dockerfile", "compose.yaml", ".dockerignore", "VERSION") |
