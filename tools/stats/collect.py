@@ -112,6 +112,13 @@ def all_replies(svc, thread_id: str) -> list[dict]:
     return replies
 
 
+def is_vertical(player: dict) -> bool | None:
+    try:
+        return int(player["embedWidth"]) < int(player["embedHeight"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def youtube_collect(with_comments: bool = True, svc=None) -> tuple[list[dict], list[dict], str | None]:
     if svc is None:
         import youtube
@@ -131,7 +138,8 @@ def youtube_collect(with_comments: bool = True, svc=None) -> tuple[list[dict], l
 
     videos = []
     for i in range(0, len(ids), 50):
-        resp = svc.videos().list(part="snippet,statistics,status", id=",".join(ids[i:i + 50])).execute()
+        resp = svc.videos().list(part="snippet,statistics,status,player", maxHeight=720,
+                                 id=",".join(ids[i:i + 50])).execute()
         for v in resp.get("items", []):
             st = v.get("statistics", {})
             videos.append({
@@ -139,6 +147,7 @@ def youtube_collect(with_comments: bool = True, svc=None) -> tuple[list[dict], l
                 "published": v["snippet"]["publishedAt"].replace("Z", "+00:00"),
                 "privacy": v.get("status", {}).get("privacyStatus"),
                 "publish_at": v.get("status", {}).get("publishAt"),
+                "vertical": is_vertical(v.get("player") or {}),
                 "url": f"https://www.youtube.com/watch?v={v['id']}",
                 "views": int(st.get("viewCount", 0)), "likes": int(st.get("likeCount", 0)),
                 "comments": int(st.get("commentCount", 0)), "shares": None})

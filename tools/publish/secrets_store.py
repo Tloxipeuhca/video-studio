@@ -2,7 +2,7 @@
 
 The backend is chosen with VS_* settings (environment, otherwise the .env file — see settings.py
 and docs/configuration.md):
-  VS_SECRETS_BACKEND  gopass | files (default: files, folder secrets/)
+  VS_SECRETS_BACKEND  gopass | files (default: files, folder secrets/) | broker (web container)
   VS_GOPASS_PREFIX    entry prefix, e.g. "vault-low/video-studio"
   VS_GOPASS_CMD       command used instead of "gopass" (e.g. a wrapper selecting the vault profile)
 
@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import socket
 import subprocess
 from pathlib import Path
 
@@ -31,6 +32,7 @@ SERVER_KEYS = {
     "web.proxy.json": "web/proxy",
 }
 DEFAULT_PREFIX = "video-studio"
+MAX_MESSAGE = 256 * 1024  # one broker request or response
 NOT_FOUND_HINTS = ("not in the password store", "not found", "does not exist", "no such",
                    "entry is not", "failed to retrieve")
 
@@ -140,6 +142,44 @@ class GopassStore:
         return f"gopass ({self.prefix})"
 
 
+def broker_socket(root: Path, get=None) -> Path:
+    if get is None:
+        from settings import get
+    return Path(get("VS_SECRETS_SOCKET") or Path(root) / "run" / "secrets.sock")
+
+
+class BrokerStore:
+    """Secrets asked to secrets_broker.py over a Unix socket (web container: no vault inside)."""
+    kind = "broker"
+
+    def __init__(self, path: Path, timeout: int = 90):
+        self.path, self.timeout = Path(path), timeout
+
+    def _ask(self, request: dict) -> dict:
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(self.timeout)
+                sock.connect(str(self.path))
+                sock.sendall(json.dumps(request).encode("utf-8") + b"\n")
+                with sock.makefile("rb") as stream:
+                    response = json.loads(stream.readline(MAX_MESSAGE))
+        except (OSError, AttributeError, ValueError) as e:  # AttributeError: no Unix sockets
+            raise SecretError(f"Secret broker unreachable ({self.path}): {e}. "
+                              "Is video-studio-secrets running on the host?") from None
+        if not response.get("ok"):
+            raise SecretError(response.get("error") or "Secret broker error.")
+        return response
+
+    def get(self, name: str):
+        return self._ask({"op": "get", "name": name}).get("data")
+
+    def put(self, name: str, data) -> None:
+        self._ask({"op": "put", "name": name, "data": data})
+
+    def describe(self) -> str:
+        return f"secret broker ({self.path})"
+
+
 def make_store(root: Path, get=None):
     """Builds the store from the configuration. get(name) -> value; settings.get by default."""
     if get is None:
@@ -150,4 +190,6 @@ def make_store(root: Path, get=None):
         return GopassStore(get("VS_GOPASS_PREFIX") or DEFAULT_PREFIX, exe=command)
     if backend == "files":
         return FileStore(Path(root) / "secrets")
-    raise SecretError(f"Unknown VS_SECRETS_BACKEND: {backend!r} (expected gopass or files)")
+    if backend == "broker":
+        return BrokerStore(broker_socket(root, get))
+    raise SecretError(f"Unknown VS_SECRETS_BACKEND: {backend!r} (expected gopass, files or broker)")

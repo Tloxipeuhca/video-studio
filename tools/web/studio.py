@@ -22,10 +22,14 @@ import collect  # noqa: E402
 import reply  # noqa: E402
 from caption import limit_hashtags  # noqa: E402
 from common import (PublishError, caption_for, log, parse_schedule, read_json,  # noqa: E402
-                    single_instance)
+                    lock_path, single_instance)
 from render import ACCOUNT_ID, delta_24h, series  # noqa: E402
 
 P = "web"
+MEDIA_TYPES = {"video": {".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm",
+                         ".mov": "video/quicktime", ".mkv": "video/x-matroska"},
+               "thumbnail": {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+                             ".webp": "image/webp"}}
 REFRESH_AUTO = 300   # seconds: automatic refresh of the counters (YouTube quota)
 REFRESH_FORCE = 15   # seconds: minimum delay between two manual refreshes
 ANALYTICS_TTL = 3600  # seconds: watch statistics move slowly (days of delay)
@@ -142,6 +146,7 @@ def build_dashboard(state: dict, history: list[dict], local: list[dict], now: da
         if collected and not video.get("stale") and (not pts or pts[-1][0] < collected):
             pts.append((collected, video))
         return row | {
+            "vertical": video.get("vertical"),
             "id": video["id"], "url": video.get("url"), "title": video.get("title"),
             "published": video.get("published"), "views": video.get("views"), "likes": video.get("likes"),
             "comments": video.get("comments"), "shares": video.get("shares"), "stale": bool(video.get("stale")),
@@ -225,6 +230,21 @@ def end_ratio(retention: list[dict]):
         return None
     last = max(retention, key=lambda r: r["elapsedVideoTimeRatio"])
     return last["audienceWatchRatio"] if last["elapsedVideoTimeRatio"] >= 0.99 else None
+
+
+def media_file(folder: Path, meta: dict, kind: str) -> tuple[Path, str] | None:
+    """(file, content type) of the video or thumbnail of a project, only inside its folder."""
+    name = meta.get(kind)
+    if not name or not isinstance(name, str):
+        return None
+    try:
+        path = (folder / name).resolve()
+        content_type = MEDIA_TYPES[kind].get(path.suffix.lower())
+        if content_type and path.is_relative_to(folder.resolve()) and path.is_file():
+            return path, content_type
+    except OSError:
+        pass
+    return None
 
 
 def check_meta(meta, folder: Path, current: dict) -> None:
@@ -342,8 +362,22 @@ class Studio:
             self.refresh(REFRESH_FORCE)
         elif refresh == "auto" or not self.state():
             self.refresh(REFRESH_AUTO)
-        return build_dashboard(self.state(), collect.load_history(), collect.local_videos(),
-                               datetime.now(timezone.utc))
+        local = collect.local_videos()
+        data = build_dashboard(self.state(), collect.load_history(), local, datetime.now(timezone.utc))
+        metas = {lv["folder"]: lv.get("meta") or {} for lv in local}
+        for item in data["videos"]:  # what can be played or shown from the server files
+            folder = item["folder"]
+            item["files"] = {kind: bool(folder and media_file(collect.ROOT / "videos" / folder,
+                                                             metas[folder], kind))
+                             for kind in MEDIA_TYPES}
+        return data
+
+    def media(self, folder: str, kind: str) -> tuple[Path, str]:
+        path, meta, _ = self._project(folder)
+        found = media_file(path.parent, meta, kind) if kind in MEDIA_TYPES else None
+        if not found:
+            raise PublishError("No such file on the server.")
+        return found
 
     # ----------------------------------------------------------------- comments
     def comments(self, video_id: str) -> dict:
@@ -582,7 +616,7 @@ class Studio:
 
     def update_project(self, folder: str, changes: dict) -> dict:
         """Planned publication (publish.json). Videos already published are not modified by this."""
-        with single_instance(collect.ROOT / ".publish.lock") as got:
+        with single_instance(lock_path("publish.lock", collect.ROOT)) as got:
             if not got:
                 raise PublishError("A publishing run is in progress: try again in a few minutes.")
             path, _, published = self._project(folder)
@@ -622,7 +656,7 @@ class Studio:
 
     def update_project_json(self, folder: str, changes: dict) -> dict:
         """Whole publish.json typed on the page. "version" is the one that was displayed."""
-        with single_instance(collect.ROOT / ".publish.lock") as got:
+        with single_instance(lock_path("publish.lock", collect.ROOT)) as got:
             if not got:
                 raise PublishError("A publishing run is in progress: try again in a few minutes.")
             path, current, published = self._project(folder)

@@ -1,0 +1,8 @@
+# Only the code goes into the image: never .env, secrets, videos or statistics
+*
+!requirements.txt
+!tools
+**/__pycache__
+**/*.pyc
+**/local*.json
+tools/bench/results

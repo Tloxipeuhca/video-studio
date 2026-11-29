@@ -6,8 +6,9 @@ each video, with copy buttons.
 
 ```
 Internet ─► Cloudflare tunnel ─► Traefik ── Authentik sign-in ──┐
-Home network ─► local DNS ─────► Traefik ── private ranges ─────┴─► tools/web/server.py ─► YouTube / TikTok
-                                                                    (systemd user service)
+Home network ─► local DNS ─────► Traefik ── private ranges ─────┴─► container video-studio-web ─► YouTube / TikTok
+                                                                          │ run/secrets.sock
+                                                          host: secret broker ─► gopass vault
 ```
 
 ## What the page does
@@ -22,7 +23,28 @@ Home network ─► local DNS ─────► Traefik ── private ranges �
 | Change title, description, visibility of a published video | yes | no |
 | Edit a video not yet published (time, texts, planned visibility) | `publish.json` on the server | `publish.json` on the server |
 | Copy title, description, caption, hashtags, tags | yes | yes (caption ready to paste) |
+| Play a video (click on its picture or title) | YouTube player (public or unlisted), or the server file | the server file |
 | View, copy, download or edit `publish.json`; view `published.json` | yes | yes |
+
+## Playing, filtering, sorting
+
+Clicking the picture or the title of a video opens a player. Public and unlisted videos use the
+YouTube player; private, scheduled and not yet published videos play the **file kept on the server**
+(`"video"` of `publish.json`). When both exist, two buttons switch between them. Formats a browser
+cannot decode (some `.mov` or `.mkv`) do not play.
+
+| Control | Choices |
+|---|---|
+| Search | words of the title, folder or hashtags |
+| Status | All, Upcoming (planned, scheduled, not published), TikTok draft to post, Public, Private or unlisted |
+| Platform | All, YouTube, TikTok: only those lines are shown, and the sort uses their figures |
+| To answer only | videos with comments waiting for a reply |
+| Sort | Newest, 24 h progression, Views, Engagement rate ((likes + comments + shares) / views), Watched on average (YouTube), Comments to answer |
+
+A video matches if one of the shown platforms matches. Videos without a value for the sort go last.
+Filters and sort are remembered by the browser (not the search).
+
+## Refresh
 
 Comments are read when their window is opened, then every minute while it stays open. Counters are
 refreshed when they are older than 5 minutes (**Refresh** button: 15 seconds).
@@ -45,14 +67,17 @@ VS_WEB_PORT=8235
 VS_WEB_USERS=                    # Authentik user name or e-mail; empty = nobody through the public name
 ```
 
-### 2. Install the service
+### 2. Install the container
+
+Set `VS_WEB_USER` to the `uid:gid` of the owner of the project folder (`id` on the server), then:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\deploy\deploy_linux.ps1 -InstallWeb
 ```
 
-It creates the proxy secret (gopass entry `<prefix>/web/proxy`), installs the user service
-`video-studio-web` and starts it. `loginctl enable-linger` is needed, as for the timers.
+It creates the proxy secret (gopass entry `<prefix>/web/proxy`), builds the image, starts the
+container `video-studio-web` (`compose.yaml`) and installs the user service `video-studio-secrets`.
+Needs Docker with Compose, and `loginctl enable-linger` as for the timers.
 
 ### 3. Public DNS
 
@@ -106,6 +131,23 @@ retention curve.
 - Public name: the Authentik sign-in, then the page. If it answers *Signed in as "…", which is not
   listed in VS_WEB_USERS*, put that name in `.env` and deploy again.
 
+## Container and secrets
+
+| In the container | Access |
+|---|---|
+| Code | copied into the image, read-only file system |
+| `videos/`, `stats/`, `run/` | read and write |
+| `.env` (no secret in it) | read-only |
+| Vault, gopass, SSH keys, Docker socket | **none** |
+
+The container runs without capabilities, as the owner of the project folder. It gets its secrets from
+`tools/publish/secrets_broker.py`, a small service on the host listening on `run/secrets.sock`
+(mode 600). It only gives the YouTube token, the TikTok application and token and the proxy secret,
+and only accepts rewriting the two tokens (they are renewed while the page runs).
+
+After a server reboot, unlock the vault: the broker answers again and the container, restarting on
+its own, comes up.
+
 ## Access control
 
 Every request must carry the secret header added by Traefik: calling the port directly is refused.
@@ -128,14 +170,16 @@ Saving a planned publication rewrites `publish.json` **on the server** and marks
 
 ## Operations
 
-| Need | Command (on the server) |
+| Need | Command (on the server, in `VS_SERVER_DIR`) |
 |---|---|
-| Logs (changes are logged with the user name) | `journalctl --user -u video-studio-web -n 50` |
-| Restart | `systemctl --user restart video-studio-web` |
-| Local test, no sign-in, `127.0.0.1` only | `python tools/web/server.py --dev` |
-| Stop and disable | `systemctl --user disable --now video-studio-web` |
+| State | `docker compose ps` and `systemctl --user status video-studio-secrets` |
+| Logs (changes are logged with the user name) | `docker compose logs --tail 50 web` |
+| Secret requests | `journalctl --user -u video-studio-secrets -n 50` |
+| Restart | `docker compose restart web` |
+| Stop | `docker compose down` and `systemctl --user disable --now video-studio-secrets` |
+| Local test on the PC, no sign-in, `127.0.0.1` only | `python tools/web/server.py --dev` |
 
-A code deployment (`deploy_linux.ps1`) restarts the page on its own.
+A code deployment (`deploy_linux.ps1`) rebuilds and restarts the container on its own.
 
 ## Quotas
 

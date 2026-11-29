@@ -19,7 +19,41 @@
     <button type="button" id="tab-videos" class="tab active">Videos</button>
     <button type="button" id="tab-pending" class="tab">To answer <span id="pending-count" class="count">0</span></button>
   </nav>
-  <section id="videos"></section>
+  <section id="videos">
+    <div id="filters" class="filters">
+      <input type="search" id="f-text" placeholder="Search title, folder, hashtag" aria-label="Search videos">
+      <label>Status
+        <select id="f-status">
+          <option value="all">All</option>
+          <option value="upcoming">Upcoming</option>
+          <option value="draft">TikTok draft to post</option>
+          <option value="public">Public</option>
+          <option value="private">Private or unlisted</option>
+        </select>
+      </label>
+      <label>Platform
+        <select id="f-platform">
+          <option value="all">All</option>
+          <option value="youtube">YouTube</option>
+          <option value="tiktok">TikTok</option>
+        </select>
+      </label>
+      <label>Sort by
+        <select id="f-sort">
+          <option value="date">Newest</option>
+          <option value="delta">24 h progression</option>
+          <option value="views">Views</option>
+          <option value="engagement">Engagement rate</option>
+          <option value="watched">Watched on average (YouTube)</option>
+          <option value="pending">Comments to answer</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="f-pending"> To answer only</label>
+      <span id="f-count" class="muted" role="status"></span>
+      <button type="button" id="f-reset">Reset</button>
+    </div>
+    <div id="list"></div>
+  </section>
   <section id="pending" hidden></section>
 </main>
 <dialog id="dialog">

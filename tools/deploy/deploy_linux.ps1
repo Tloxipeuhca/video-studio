@@ -2,10 +2,11 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\deploy_linux.ps1
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\deploy_linux.ps1 -InstallTimer    # + systemd timers (publishing 15 min, statistics 6 h)
-#   powershell -ExecutionPolicy Bypass -File tools\deploy\deploy_linux.ps1 -InstallWeb      # + web page service (docs\web.md)
+#   powershell -ExecutionPolicy Bypass -File tools\deploy\deploy_linux.ps1 -InstallWeb      # + web page container (docs\web.md)
 #
-# Sent: tools/, assets/, docs/, tests/, requirements*.txt, pytest.ini, README.md, .env.example and .env
-#       (the machine configuration: the same file serves the PC and the server).
+# Sent: tools/, assets/, docs/, tests/, requirements*.txt, pytest.ini, README.md, .env.example, .env
+#       and the files of the web container (Dockerfile, compose.yaml, .dockerignore)
+#       .env is the machine configuration: the same file serves the PC and the server.
 # Never sent: secrets/, private/, .venv, videos (see push_video.ps1).
 param([string]$Target = "", [switch]$InstallTimer, [switch]$InstallWeb, [switch]$SkipTests)
 . "$PSScriptRoot\common.ps1"
@@ -17,7 +18,7 @@ if ($pre -match "MISSING") { $pre | Write-Host -ForegroundColor Yellow; throw "S
 Write-Host "OK"
 
 Write-Host "`n=== Uploading the code ===" -ForegroundColor Cyan
-$paths = @("tools", "assets", "docs", "tests", "requirements.txt", "requirements-dev.txt", "pytest.ini", "README.md", ".env", ".env.example") |
+$paths = @("tools", "assets", "docs", "tests", "requirements.txt", "requirements-dev.txt", "pytest.ini", "README.md", ".env", ".env.example", "Dockerfile", "compose.yaml", ".dockerignore") |
     Where-Object { Test-Path (Join-Path $Root $_) }
 Send-Tar -Target $Target -Paths $paths -Exclude @("__pycache__", "*.pyc", "tools/bench/results")
 Invoke-Remote $Target "chmod 600 .env && grep -E '^VS_(SECRETS|GOPASS)' .env"
@@ -37,12 +38,17 @@ if ($InstallTimer) {
 }
 
 if ($InstallWeb) {
-    Write-Host "`n=== Web page (user service) ===" -ForegroundColor Cyan
-    Invoke-Remote $Target ".venv/bin/python tools/web/server.py --init && mkdir -p ~/.config/systemd/user && sed 's|@VS_SERVER_DIR@|$RemoteDir|g' tools/deploy/systemd/video-studio-web.service > ~/.config/systemd/user/video-studio-web.service && systemctl --user daemon-reload && systemctl --user enable video-studio-web.service && systemctl --user restart video-studio-web.service && sleep 2 && systemctl --user is-active video-studio-web.service && journalctl --user -u video-studio-web -n 5 --no-pager"
+    Write-Host "`n=== Web page (container + secret broker) ===" -ForegroundColor Cyan
+    # the image is built first: the page stays up meanwhile
+    Invoke-Remote $Target "mkdir -p videos stats run && chmod 700 run && .venv/bin/python tools/web/server.py --init && docker compose build web"
+    # former installation as a systemd service: it holds the port
+    Invoke-Remote $Target "{ systemctl --user disable --now video-studio-web.service 2>/dev/null; rm -f ~/.config/systemd/user/video-studio-web.service; true; }"
+    Invoke-Remote $Target "mkdir -p ~/.config/systemd/user && sed 's|@VS_SERVER_DIR@|$RemoteDir|g' tools/deploy/systemd/video-studio-secrets.service > ~/.config/systemd/user/video-studio-secrets.service && systemctl --user daemon-reload && systemctl --user enable video-studio-secrets.service && systemctl --user restart video-studio-secrets.service && sleep 2 && systemctl --user is-active video-studio-secrets.service"
+    Invoke-Remote $Target "docker compose up -d --force-recreate web && sleep 6 && docker compose ps web && docker compose logs --tail 5 web"
     Write-Host "Reverse proxy configuration: ssh $Target 'cd $RemoteDir && .venv/bin/python tools/web/server.py --traefik'" -ForegroundColor Yellow
 } else {
-    # the running web page picks up the new code
-    Invoke-Remote $Target "{ systemctl --user try-restart video-studio-web.service 2>/dev/null || true; }"
+    # a web page already installed picks up the new code and settings
+    Invoke-Remote $Target 'if docker container inspect video-studio-web >/dev/null 2>&1; then systemctl --user restart video-studio-secrets.service && docker compose up -d --build --force-recreate web; fi'
 }
 
 Write-Host "`nDeployment done. Check: ssh $Target 'cd $RemoteDir && .venv/bin/python tools/publish/selftest.py'" -ForegroundColor Green

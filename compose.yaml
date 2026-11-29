@@ -1,0 +1,32 @@
+# Web page of video-studio in a container (docs/web.md). Installed by deploy_linux.ps1 -InstallWeb.
+# Settings come from the .env file next to this one (VS_WEB_USER, VS_WEB_BIND, VS_WEB_PORT...).
+name: video-studio
+
+services:
+  web:
+    build: .
+    image: video-studio-web:latest
+    container_name: video-studio-web
+    restart: unless-stopped
+    # owner of the project folder: the page writes publish.json, stats/ and run/
+    user: "${VS_WEB_USER:?set VS_WEB_USER=uid:gid of the project owner in .env}"
+    ports:
+      - "${VS_WEB_BIND:-127.0.0.1}:${VS_WEB_PORT:-8235}:8235"
+    environment:
+      VS_WEB_BIND: 0.0.0.0        # inside the container; the published address is above
+      VS_WEB_PORT: "8235"
+      VS_SECRETS_BACKEND: broker  # no vault in the container: tools/publish/secrets_broker.py
+      VS_SECRETS_SOCKET: /app/run/secrets.sock
+    volumes:
+      - ./.env:/app/.env:ro
+      - ./videos:/app/videos
+      - ./stats:/app/stats
+      - ./run:/app/run            # lock files shared with the host, secret socket
+      - /etc/localtime:/etc/localtime:ro   # schedule dates are read in the server time zone
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 100

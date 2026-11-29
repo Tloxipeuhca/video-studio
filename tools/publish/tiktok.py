@@ -23,9 +23,9 @@ import webbrowser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from common import (ROOT, video_for, PublishError, caption_for, die, load_meta, load_secret, log,
+from common import (video_for, PublishError, caption_for, die, load_meta, load_secret, log,
                     platform_meta, published_entry, record, resolve_cover, save_secret,
-                    single_instance, LOOPBACK, free_port, setup_auth_browser)
+                    single_instance, lock_path, LOOPBACK, free_port, setup_auth_browser)
 
 P = "tiktok"
 API = "https://open.tiktokapis.com/v2"
@@ -149,7 +149,7 @@ def get_token() -> str:
     if _valid(tok):
         return tok["access_token"]
     # Publishing, statistics and the web page run in parallel: only one of them may refresh
-    with single_instance(ROOT / ".tiktok-token.lock", blocking=True):
+    with single_instance(lock_path("tiktok-token.lock"), blocking=True):
         tok = _stored_token()  # may have been refreshed while waiting
         return tok["access_token"] if _valid(tok) else _refresh(tok)
 

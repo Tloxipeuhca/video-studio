@@ -20,7 +20,7 @@ from pathlib import Path
 import instagram
 import tiktok
 import youtube
-from common import (ROOT, PublishError, is_due, load_meta, log, published_entry, record,
+from common import (PublishError, is_due, load_meta, lock_path, log, published_entry, record,
                     single_instance, video_for)
 
 PUBLISHERS = {"youtube": youtube.publish, "instagram": instagram.publish, "tiktok": tiktok.publish}
@@ -60,7 +60,7 @@ def main() -> int:
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--due", action="store_true", help="only scheduled videos whose time has come")
     a = ap.parse_args()
-    with single_instance(ROOT / ".publish.lock") as got:
+    with single_instance(lock_path("publish.lock")) as got:
         if not got:
             log("run", "Another publishing run is in progress: aborting.")
             return 0

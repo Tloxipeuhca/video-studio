@@ -36,11 +36,12 @@ Editing PC (Windows or Linux)                   Publishing server (Linux, always
 video-studio/
 ├─ .env.example         configuration template (copy to .env, excluded from Git)
 ├─ requirements.txt     Python dependencies (requirements-dev.txt: tests)
+├─ Dockerfile, compose.yaml   web page container (docs/web.md)
 ├─ docs/                documentation
 ├─ tools/
 │  ├─ publish/          YouTube / TikTok publishing, secret storage, self-test
 │  ├─ stats/            statistics collection, summary page, replies to comments
-│  ├─ web/              live web page: visibility, comments, edits
+│  ├─ web/              live web page (container): player, filters, visibility, comments, edits
 │  ├─ deploy/           server deployment, video upload, authorization tunnel, systemd units
 │  ├─ secrets/          initial copy of the secrets into gopass
 │  └─ bench/            editing performance test

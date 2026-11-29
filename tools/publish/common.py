@@ -94,6 +94,11 @@ def is_due(meta: dict, now: datetime | None = None) -> bool:
     return (now or datetime.now(timezone.utc)) >= parse_schedule(value)
 
 
+def lock_path(name: str, root: Path = ROOT) -> Path:
+    """Lock files live in run/, shared between the host and the web container."""
+    return root / "run" / name
+
+
 class single_instance:
     """Lock between processes (publishing runs, token refresh). No-op on Windows.
 
@@ -108,6 +113,7 @@ class single_instance:
             import fcntl
         except ImportError:
             return True
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         self.fh = open(self.path, "w")
         try:
             fcntl.flock(self.fh, fcntl.LOCK_EX | (0 if self.blocking else fcntl.LOCK_NB))

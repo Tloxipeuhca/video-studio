@@ -1,6 +1,6 @@
 """Web page of video-studio: videos, visibility, comments and edits, served on the publishing server.
 
-    .venv/bin/python tools/web/server.py              # behind the authenticating reverse proxy
+    python tools/web/server.py                        # in the container (compose.yaml), behind the proxy
     .venv/bin/python tools/web/server.py --init       # once: creates the proxy secret
     .venv/bin/python tools/web/server.py --traefik    # prints the Traefik configuration to add
     python tools/web/server.py --dev                  # no authentication, 127.0.0.1 only
@@ -45,8 +45,10 @@ REQUEST_HEADER = "X-VS-Request"  # set by app.js: another site cannot add it wit
 MAX_BODY = 64 * 1024
 DEFAULT_PORT = 8235
 CSP = ("default-src 'self'; img-src 'self' https://i.ytimg.com https://yt3.ggpht.com "
-       "https://*.googleusercontent.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; "
-       "form-action 'self'")
+       "https://*.googleusercontent.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; "
+       "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+MEDIA_ROUTE = r"/media/([^/]{1,200})/(video|thumbnail)"
+CHUNK = 256 * 1024
 
 ID = r"([A-Za-z0-9_.-]{1,128})"
 ROUTES = [
@@ -63,6 +65,26 @@ ROUTES = [
     ("POST", r"/api/projects/([^/]{1,200})", lambda s, b, f: s.update_project(f, b)),
     ("POST", r"/api/projects/([^/]{1,200})/json", lambda s, b, f: s.update_project_json(f, b)),
 ]
+
+
+def byte_range(header: str | None, size: int) -> tuple[int, int] | None:
+    """(first, last) byte asked by a Range header, None for the whole file.
+
+    Raises ValueError if the range cannot be satisfied. Several ranges are answered in full.
+    """
+    match = re.fullmatch(r"bytes=(\d*)-(\d*)", (header or "").strip())
+    if not match or not any(match.groups()):
+        return None
+    first, last = match.groups()
+    if not first:  # the last N bytes
+        if int(last) == 0 or size == 0:
+            raise ValueError("empty range")
+        return max(size - int(last), 0), size - 1
+    start = int(first)
+    end = min(int(last), size - 1) if last else size - 1
+    if start >= size or start > end:
+        raise ValueError("range outside the file")
+    return start, end
 
 
 class Auth:
@@ -147,6 +169,9 @@ def make_handler(studio: Studio, auth: Auth):
                 if method == "GET" and url.path == "/":  # tells which name to add to VS_WEB_USERS
                     log(P, f"Refused: {reason}")
                 return self._send(403, (reason + "\n").encode("utf-8"), "text/plain")
+            media = re.fullmatch(MEDIA_ROUTE, url.path)
+            if method == "GET" and media:
+                return self._media(unquote(media.group(1)), media.group(2))
             if method == "GET" and url.path in FILES:
                 name, content_type = FILES[url.path]
                 return self._send(200, (STATIC / name).read_bytes(), content_type)
@@ -155,6 +180,44 @@ def make_handler(studio: Studio, auth: Auth):
                 if verb == method and match:
                     return self._run(method, url, raw, user, action, [unquote(g) for g in match.groups()])
             self._json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
+
+        def _media(self, folder: str, kind: str) -> None:
+            """A video or thumbnail of the project, in the byte range the player asks for."""
+            try:
+                path, content_type = studio.media(folder, kind)
+                size = path.stat().st_size
+                stream = path.open("rb")
+            except (PublishError, OSError):
+                return self._json(HTTPStatus.NOT_FOUND, {"error": "No such file on the server."})
+            with stream:
+                try:
+                    asked = byte_range(self.headers.get("Range"), size)
+                except ValueError:
+                    self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    return self.end_headers()
+                start, end = asked or (0, size - 1)
+                try:
+                    self.send_response(HTTPStatus.PARTIAL_CONTENT if asked else HTTPStatus.OK)
+                    self.send_header("Content-Type", content_type)
+                    self.send_header("Content-Length", str(end - start + 1))
+                    self.send_header("Accept-Ranges", "bytes")
+                    if asked:
+                        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                    self.send_header("Cache-Control", "private, no-cache")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    stream.seek(start)
+                    left = end - start + 1
+                    while left > 0:
+                        block = stream.read(min(CHUNK, left))
+                        if not block:
+                            break
+                        self.wfile.write(block)
+                        left -= len(block)
+                except (ConnectionError, TimeoutError):
+                    pass  # the player stopped or jumped elsewhere
 
         def _read_body(self) -> bytes | None:
             """None if the declared length is invalid or too large."""

@@ -436,3 +436,47 @@ def test_edit_json_past_schedule_needs_confirmation(project):
     with pytest.raises(studio.NeedsConfirmation):
         app.update_project_json(project.name, body)
     assert app.update_project_json(project.name, body | {"confirm_past": True}) == {"changed": True}
+
+
+# ----------------------------------------------------------------- server files
+def test_byte_range():
+    assert server.byte_range(None, 100) is None
+    assert server.byte_range("bytes=0-", 100) == (0, 99)
+    assert server.byte_range("bytes=10-19", 100) == (10, 19)
+    assert server.byte_range("bytes=90-500", 100) == (90, 99)
+    assert server.byte_range("bytes=-10", 100) == (90, 99)
+    assert server.byte_range("bytes=0-1,5-6", 100) is None
+    for bad in ("bytes=100-", "bytes=5-1", "bytes=-0"):
+        with pytest.raises(ValueError):
+            server.byte_range(bad, 100)
+
+
+def test_media(web, project):
+    (project / "output").mkdir()
+    (project / "output" / "a.mp4").write_bytes(b"0123456789")
+    path = f"/media/{project.name}/video"
+    status, body, headers = web(path, SIGNED)
+    assert status == 200 and body == "0123456789" and headers["Content-Type"] == "video/mp4"
+    status, body, headers = web(path, SIGNED | {"Range": "bytes=2-4"})
+    assert status == 206 and body == "234" and headers["Content-Range"] == "bytes 2-4/10"
+    assert web(path, SIGNED | {"Range": "bytes=50-"})[0] == 416
+    assert web(path)[0] == 403
+    assert web(f"/media/{project.name}/thumbnail", SIGNED)[0] == 404
+    assert web("/media/..%2F../video", SIGNED)[0] == 404
+    data = json.loads(web("/api/dashboard", SIGNED)[1])
+    assert data["videos"][0]["files"] == {"video": True, "thumbnail": False}
+
+
+@pytest.mark.parametrize("name", ["../../secrets/token.json", "../other.mp4", "publish.json", None])
+def test_media_stays_in_the_folder(project, name):
+    (project.parent / "other.mp4").write_bytes(b"x")
+    meta = json.loads((project / "publish.json").read_text(encoding="utf-8")) | {"video": name}
+    (project / "publish.json").write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(PublishError, match="No such file"):
+        studio.Studio().media(project.name, "video")
+
+
+def test_is_vertical():
+    assert collect.is_vertical({"embedWidth": "405", "embedHeight": "720"}) is True
+    assert collect.is_vertical({"embedWidth": 1280, "embedHeight": 720}) is False
+    assert collect.is_vertical({}) is None

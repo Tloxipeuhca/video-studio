@@ -28,6 +28,8 @@ over `.env` (handy for a one-off test).
 | `VS_WEB_LOCAL_HOST` | server (web page) | Optional local name, no sign-in, private network only | `videos.local` |
 | `VS_WEB_BIND` | server (web page) | Listening address, the one through which the proxy reaches the server | `192.168.1.10` |
 | `VS_WEB_PORT` | server (web page) | Listening port | `8235` |
+| `VS_WEB_USER` | server (web container) | `uid:gid` of the owner of `VS_SERVER_DIR` | `1000:1000` |
+| `VS_SECRETS_SOCKET` | server (secret broker) | Socket between the host and the web container; default `run/secrets.sock` | |
 | `VS_WEB_USERS` | server (web page) | Authentik user names or e-mails allowed, comma separated; empty: nobody | `alice` |
 
 Format: `KEY=value`, one per line; `#` for comments; optional quotes; no variable expansion
@@ -53,4 +55,4 @@ Check on the server: `.venv/bin/python tools/publish/selftest.py --online`.
 
 `.env`, `secrets/`, `private/` (brand assets, legal pages), `.venv/`, the video projects
 (`videos/`), collected statistics (`stats/`), benchmark results and the
-`.publish.lock` lock (see `.gitignore`).
+`run/` folder (locks, secret socket; see `.gitignore`).

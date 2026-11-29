@@ -143,23 +143,148 @@ function platformRow(video, p) {
     actions);
 }
 
-function videoCard(video) {
-  const thumb = video.youtube_id ? el("img", {
-    class: "thumb", alt: "", loading: "lazy",
-    src: `https://i.ytimg.com/vi/${encodeURIComponent(video.youtube_id)}/mqdefault.jpg`,
-    onerror: (e) => e.target.remove(),
-  }) : null;
+// what can be played: YouTube's player (public or unlisted only) and the file kept on the server
+function sources(video) {
+  const row = video.platforms.find((p) => p.platform === "youtube" && p.id);
+  const embeddable = row && ["public", "unlisted"].includes(row.state);
+  return {
+    row,
+    youtube: embeddable ? row.id : null,
+    file: video.files?.video ? `/media/${encodeURIComponent(video.folder)}/video` : null,
+  };
+}
+
+function thumbnail(video) {
+  let src = null;
+  if (video.youtube_id) src = `https://i.ytimg.com/vi/${encodeURIComponent(video.youtube_id)}/mqdefault.jpg`;
+  else if (video.files?.thumbnail) src = `/media/${encodeURIComponent(video.folder)}/thumbnail`;
+  const s = sources(video);
+  if (!src && !s.youtube && !s.file) return null;
+  return el("button", { type: "button", class: "thumb", "aria-label": `Play ${video.title}`, onclick: () => showPlayer(video) },
+    src ? el("img", { alt: "", loading: "lazy", src, onerror: (e) => e.target.remove() }) : null,
+    el("span", { class: "playmark", "aria-hidden": "true" }, "▶"));
+}
+
+function videoCard({ video, rows, note }) {
   const tools = el("div", { class: "actions" },
     video.folder
       ? el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => showInfo(video.folder)) }, "Video info") : null,
     video.tiktok_caption
       ? el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => copy(video.tiktok_caption)) }, "Copy TikTok caption") : null);
   return el("article", {},
-    el("div", { class: "vhead" }, thumb,
-      el("div", { class: "grow" }, el("h3", {}, video.title),
-        el("div", { class: "muted" }, [when(video.date), video.folder || "no project folder"].filter(Boolean).join(" · "))),
+    el("div", { class: "vhead" }, thumbnail(video),
+      el("div", { class: "grow" },
+        el("h3", {}, el("button", { type: "button", class: "title", onclick: () => showPlayer(video) }, video.title)),
+        el("div", { class: "muted" }, [when(video.date), video.folder || "no project folder", note].filter(Boolean).join(" · "))),
       tools),
-    video.platforms.map((p) => platformRow(video, p)));
+    rows.map((p) => platformRow(video, p)));
+}
+
+function showPlayer(video, chosen) {
+  const s = sources(video);
+  const source = chosen || (s.youtube ? "youtube" : "file");
+  openComments = null;
+  let player = null;
+  if (source === "youtube" && s.youtube) {
+    player = el("iframe", {
+      class: s.row.vertical === false ? "player wide" : "player tall", title: video.title,
+      allow: "autoplay; encrypted-media; picture-in-picture; fullscreen",
+      referrerpolicy: "strict-origin-when-cross-origin", // YouTube refuses a player without referrer
+      src: `https://www.youtube-nocookie.com/embed/${encodeURIComponent(s.youtube)}?autoplay=1&rel=0&playsinline=1`,
+    });
+  } else if (s.file) {
+    player = el("video", {
+      class: "player", controls: true, autoplay: true, playsinline: true, src: s.file,
+      poster: video.files.thumbnail ? `/media/${encodeURIComponent(video.folder)}/thumbnail` : null,
+      onerror: () => toast("The browser cannot play this file.", true),
+    });
+  }
+  const choice = (name, label) => el("button", {
+    type: "button", class: source === name ? "tab active" : "tab", onclick: () => showPlayer(video, name),
+  }, label);
+  openDialog(video.title,
+    s.youtube && s.file ? el("div", { class: "choices" }, choice("youtube", "YouTube"), choice("file", "Server file")) : null,
+    player || el("p", { class: "muted" }, s.row
+      ? "This video cannot be played here: YouTube only embeds public or unlisted videos, and there is no file on the server."
+      : "Nothing to play: no video on YouTube and no file on the server."),
+    source === "file" && s.file ? el("p", { class: "muted" }, "File kept on the server, as sent to the platforms.") : null,
+    el("div", { class: "actions" },
+      video.folder ? el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => showInfo(video.folder)) }, "Video info") : null),
+    el("div", {}, video.platforms.map((p) => platformRow(video, p))));
+}
+
+// ---------------------------------------------------------------- filter, sort
+const STATUS = {
+  upcoming: ["planned", "none", "scheduled"], draft: ["draft"], public: ["public"],
+  private: ["private", "unlisted", "restricted"],
+};
+const total = (rows, pick) => {
+  const values = rows.map(pick).filter((v) => v !== null && v !== undefined);
+  return values.length ? values.reduce((a, b) => a + b, 0) : null;
+};
+// value of a video for each sort, over the platforms shown; null goes to the end of the list
+const SORTS = {
+  delta: { value: (rows) => total(rows, (r) => r.delta24), text: (v) => `${v > 0 ? "+" : ""}${num(v)} views in 24 h` },
+  views: { value: (rows) => total(rows, (r) => r.views), text: (v) => `${num(v)} views` },
+  engagement: {
+    value: (rows) => {
+      const seen = rows.filter((r) => r.views > 0);
+      return seen.length ? total(seen, (r) => (r.likes || 0) + (r.comments || 0) + (r.shares || 0)) / total(seen, (r) => r.views) : null;
+    },
+    text: (v) => `engagement ${(v * 100).toFixed(1)} %`,
+  },
+  watched: {
+    value: (rows) => {
+      const values = rows.map((r) => (r.platform === "youtube" ? watch?.videos?.[r.id]?.averageViewPercentage : null))
+        .filter((v) => v !== null && v !== undefined);
+      return values.length ? Math.max(...values) : null;
+    },
+    text: (v) => `${Math.round(v)} % watched on average`,
+  },
+  pending: { value: (rows) => total(rows, (r) => r.pending), text: (v) => `${num(v)} to answer` },
+};
+const FILTERS = { "f-status": "all", "f-platform": "all", "f-sort": "date", "f-pending": false };
+
+function selection() {
+  const status = $("f-status").value, platform = $("f-platform").value, sort = SORTS[$("f-sort").value];
+  const words = $("f-text").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const list = [];
+  for (const video of data.videos) {
+    const rows = video.platforms.filter((p) => platform === "all" || p.platform === platform);
+    const haystack = [video.title, video.folder, video.tiktok_caption].join(" ").toLowerCase();
+    if (!rows.length || !words.every((w) => haystack.includes(w))) continue;
+    if (status !== "all" && !rows.some((r) => STATUS[status].includes(r.state))) continue;
+    if ($("f-pending").checked && !rows.some((r) => r.pending > 0)) continue;
+    const value = sort ? sort.value(rows) : null;
+    list.push({ video, rows, value, note: sort && value !== null ? sort.text(value) : null });
+  }
+  // stable sort: equal values keep the newest first
+  if (sort) list.sort((a, b) => (a.value === null) - (b.value === null) || (b.value ?? 0) - (a.value ?? 0));
+  return list;
+}
+
+function renderList() {
+  if (!data) return;
+  const list = selection();
+  const notice = watch && !watch.available ? el("div", { class: "note" }, watch.reason) : null;
+  const empty = data.videos.length ? "No video matches these filters." : "No video yet.";
+  $("list").replaceChildren(...[notice].filter(Boolean),
+    ...(list.length ? list.map(videoCard) : [el("p", { class: "muted" }, empty)]));
+  $("f-count").textContent = list.length === data.videos.length ? `${list.length} video(s)` : `${list.length} of ${data.videos.length}`;
+}
+
+// the choice is a convenience of this browser: the page works without it
+function saveFilters() {
+  const values = Object.fromEntries(Object.keys(FILTERS).map((id) => [id, id === "f-pending" ? $(id).checked : $(id).value]));
+  try { localStorage.setItem("vs-filters", JSON.stringify(values)); } catch { /* private window */ }
+}
+
+function applyFilters(values) {
+  for (const [id, fallback] of Object.entries(FILTERS)) {
+    const value = values?.[id] ?? fallback;
+    if (id === "f-pending") $(id).checked = value === true;
+    else $(id).value = [...$(id).options].some((o) => o.value === value) ? value : fallback;
+  }
 }
 
 async function copy(text, what = "Caption") {
@@ -181,9 +306,7 @@ function render() {
   }
   tiles.push(tile("YouTube comments to answer", num(data.pending.length), `out of ${num(data.comments_total)} collected`));
   $("tiles").replaceChildren(...tiles);
-  const notice = watch && !watch.available ? el("div", { class: "note" }, watch.reason) : null;
-  $("videos").replaceChildren(...[notice].filter(Boolean),
-    ...(data.videos.length ? data.videos.map(videoCard) : [el("p", { class: "muted" }, "No video yet.")]));
+  renderList();
   $("pending-count").textContent = data.pending.length;
   // do not rebuild the list while a reply is being typed there
   if (!$("pending").contains(document.activeElement)) renderPending();
@@ -581,7 +704,18 @@ $("refresh").addEventListener("click", (e) => guard(e.currentTarget, async () =>
   toast("Counters refreshed.");
 }));
 $("dclose").addEventListener("click", () => $("dialog").close());
-$("dialog").addEventListener("close", () => { openComments = null; });
+$("dialog").addEventListener("close", () => {
+  if ($("dialog").open) return; // reopened meanwhile
+  openComments = null;
+  $("dbody").replaceChildren(); // stops a video being played
+});
+
+let saved = null;
+try { saved = JSON.parse(localStorage.getItem("vs-filters")); } catch { /* no storage */ }
+applyFilters(saved);
+for (const id of Object.keys(FILTERS)) $(id).addEventListener("change", () => { saveFilters(); renderList(); });
+$("f-text").addEventListener("input", renderList);
+$("f-reset").addEventListener("click", () => { $("f-text").value = ""; applyFilters(null); saveFilters(); renderList(); });
 
 // live: comments every minute while their dialog is open, counters every 5 minutes
 setInterval(() => {
