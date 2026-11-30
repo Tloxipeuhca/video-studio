@@ -40,6 +40,7 @@ video-studio/
 ├─ VERSION              major.minor of the web page version (the last number counts the commits)
 ├─ docs/                documentation
 ├─ tools/
+│  ├─ montage/          editing toolkit: timeline, effects, animated overlays, sounds
 │  ├─ publish/          YouTube / TikTok publishing, secret storage, self-test
 │  ├─ stats/            statistics collection, summary page, replies to comments
 │  ├─ web/              live web page (container): player, filters, visibility, comments, edits
@@ -60,7 +61,7 @@ video-studio/
 ## New video
 
 1. Create `videos/YYYY-MM-DD_topic/` with `source/`, `montage/`, `output/`.
-2. Render the video into `output/` with an FFmpeg/Python script in `montage/`.
+2. Render the video into `output/` with an FFmpeg/Python script in `montage/` (effects: [docs/editing.md](docs/editing.md)).
 3. Write `publish.json` (see [docs/metadata.md](docs/metadata.md)).
 4. Send it to the server, with or without a publishing time:
 
@@ -75,6 +76,7 @@ video-studio/
 
 | Document | Content |
 |---|---|
+| [docs/editing.md](docs/editing.md) | Editing toolkit: segments, zoom, speed, transitions, animated texts, gauge, sounds |
 | [docs/configuration.md](docs/configuration.md) | The `.env` file: every setting, expected gopass entries |
 | [docs/workstation.md](docs/workstation.md) | Editing PC: prerequisites, `.venv`, `.env` |
 | [docs/server.md](docs/server.md) | Publishing server: setup, scheduling, re-authorization, tests |
