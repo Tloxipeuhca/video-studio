@@ -14,6 +14,10 @@ class PublishError(Exception):
     """Publishing error, reported cleanly to the launcher."""
 
 
+class PublishPending(PublishError):
+    """The platform has not finished an earlier upload: nothing was tried again."""
+
+
 def log(platform: str, msg: str) -> None:
     print(f"[{platform}] {msg}", flush=True)
 
@@ -185,6 +189,21 @@ def published_path(video: Path) -> Path:
     return video.with_suffix(".published.json")
 
 
+def sibling_path(video: Path, name: str) -> Path:
+    """Another log of the video, next to published.json (and named like it in the legacy layout)."""
+    published = published_path(video)
+    return published.with_name(published.name.removesuffix("published.json") + name)
+
+
+def file_id(video: Path) -> list[int] | None:
+    """Changes when the video is rendered again; None if the file is missing."""
+    try:
+        stat = video.stat()
+    except OSError:
+        return None
+    return [stat.st_size, int(stat.st_mtime)]
+
+
 def published_entry(video: Path, platform: str) -> dict | None:
     return (read_json(published_path(video), {}) or {}).get(platform)
 
@@ -194,6 +213,44 @@ def record(video: Path, platform: str, result: dict) -> None:
     data = read_json(path, {}) or {}
     data[platform] = {**result, "uploadedAt": now_iso()}
     write_json(path, data)
+
+
+# ---------------------------------------------------------------- retry limit
+MAX_ATTEMPTS = 12  # failed scheduled publications of one video on one platform, the first included
+
+
+def _failures(video: Path, meta: dict, platform: str) -> dict:
+    """Entry of attempts.json; empty once the video or its schedule has changed."""
+    entry = (read_json(sibling_path(video, "attempts.json"), {}) or {}).get(platform) or {}
+    return entry if entry.get("key") == [meta.get("schedule"), file_id(video)] else {}
+
+
+def count_failure(video: Path, meta: dict, platform: str, error: str) -> int:
+    """Records a failed attempt; returns how many there are."""
+    path = sibling_path(video, "attempts.json")
+    data = read_json(path, {}) or {}
+    count = _failures(video, meta, platform).get("count", 0) + 1
+    data[platform] = {"count": count, "error": error, "at": now_iso(),
+                      "key": [meta.get("schedule"), file_id(video)]}
+    write_json(path, data)
+    return count
+
+
+def clear_failures(video: Path, platform: str) -> None:
+    path = sibling_path(video, "attempts.json")
+    data = read_json(path, {}) or {}
+    if data.pop(platform, None) is None:
+        return
+    if data:
+        write_json(path, data)
+    else:
+        path.unlink()
+
+
+def gave_up(video: Path, meta: dict, platform: str) -> str | None:
+    """Last error if the platform reached MAX_ATTEMPTS (the timer leaves it alone), else None."""
+    entry = _failures(video, meta, platform)
+    return entry["error"] if entry.get("count", 0) >= MAX_ATTEMPTS else None
 
 
 def die(msg: str) -> None:

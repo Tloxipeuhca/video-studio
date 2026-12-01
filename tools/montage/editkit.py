@@ -124,6 +124,20 @@ class Timeline:
                   + (f"  [{', '.join(used)}]" if used else ""))
         print(f"  total {self.total:.2f} s")
 
+    def export(self, path: Path) -> None:
+        """Names and output times of the segments, read by the statistics to say where viewers leave.
+
+        The parts of a speed ramp count as one segment, under the name of the ramp.
+        """
+        spans: dict[str, tuple[float, float]] = {}
+        for sg in self.segs:
+            name = sg.get("group") or sg["name"]
+            start, _ = spans.get(name, (sg["t0"], None))
+            spans[name] = (start, sg["t1"])
+        segments = [{"name": n, "start": round(s, 3), "end": round(e, 3)} for n, (s, e) in spans.items()]
+        path.write_text(json.dumps({"total": self.total, "segments": segments}, ensure_ascii=False, indent=1),
+                        encoding="utf-8")
+
 
 # =========================================================== Pictures (Pillow)
 def _emoji(name, size):
@@ -522,6 +536,7 @@ def render(src: Path, out: Path, tl: Timeline, overlays: list[dict], sfx: list[t
     anim="pop"|"stamp"|"pulse", path=[(t, X, Y), ...] instead of x/y)
     flashes: (time, opacity, duration). glitches: (time, duration).
     cover_at: output time of the frame to repeat as first frame (see cover_first).
+    The segment times are written next to the video (<name>.timeline.json, see Timeline.export).
     loudness: target in LUFS (-14 suits the platforms); None keeps the mix as it is.
     Each segment is rendered on its own first (low memory), then assembled with the overlays."""
     for tool in ("ffmpeg", "ffprobe"):
@@ -622,6 +637,7 @@ def render(src: Path, out: Path, tl: Timeline, overlays: list[dict], sfx: list[t
     print(f"\nCheck: {vo['codec_name']} {vo['width']}x{vo['height']} {vo['r_frame_rate']} | "
           f"audio={[x['codec_name'] for x in au]} | {dur:.2f} s | "
           f"{out.stat().st_size / 1e6:.1f} MB -> {'OK' if ok else 'FAILED'}")
+    tl.export(out.with_suffix(".timeline.json"))
     return ok
 
 

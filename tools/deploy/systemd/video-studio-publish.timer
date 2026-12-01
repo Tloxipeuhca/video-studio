@@ -1,8 +1,8 @@
 [Unit]
-Description=video-studio: check every 15 min for videos to publish
+Description=video-studio: check every 5 min for videos to publish or to retry
 
 [Timer]
-OnCalendar=*:0/15
+OnCalendar=*:0/5
 Persistent=true
 RandomizedDelaySec=60
 

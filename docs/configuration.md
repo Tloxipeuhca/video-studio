@@ -22,6 +22,8 @@ over `.env` (handy for a one-off test).
 | `VS_GOPASS_PREFIX` | server, `push_secrets.py` | Entry prefix: `<vault mount>/<folder>` | `vault-low/video-studio` |
 | `VS_GOPASS_CMD` | server, `push_secrets.py` | Command used instead of `gopass`, e.g. a wrapper selecting the vault profile. Empty: `gopass` from PATH | `bash /opt/vault/vault-ctl.sh gopass` |
 | `VS_TIKTOK_SCOPES` | server (TikTok authorization) | Permissions requested from TikTok; add `video.list,user.info.stats` for statistics ([statistics.md](statistics.md)) | `user.info.basic,video.publish,video.upload` |
+| `VS_MAIL_TO` | server (publishing) | Recipient(s) of the recap e-mail, comma separated; empty: no e-mail ([server.md](server.md)) | `me@example.com` |
+| `VS_MAIL_CMD` | server (publishing) | Command used instead of `mail-ctl` (a systemd timer has a short PATH) | `bash /opt/scripts/mail-ctl.sh` |
 | `VS_CHROME_PATH` | PC (OAuth authorizations) | Chrome used for the authorization pages | `C:\Program Files\Google\Chrome\Application\chrome.exe` |
 | `VS_CHROME_PROFILE` | PC (OAuth authorizations) | Chrome profile signed in to the project's Google account (`chrome://version`) | `Profile 2` |
 | `VS_WEB_HOST` | server (web page) | Public name of the page ([web.md](web.md)) | `videos.example.com` |

@@ -7,10 +7,12 @@
 
 --due  : keeps only the videos whose publish.json has a "schedule" (ISO date) already reached and
          that are not yet published on every requested platform. Used by the systemd timer of the
-         Linux server (tools/deploy/systemd/).
+         Linux server (tools/deploy/systemd/). After 12 failed attempts (attempts.json) a platform
+         is given up, until the schedule or the video changes; a run without --due ignores this.
 --test : YouTube private, TikTok SELF_ONLY, Instagram skipped (no private mode).
          The published.json log is not modified.
 An error on one platform does not stop the others.
+Once every platform has answered, a recap is sent by e-mail if VS_MAIL_TO is set (notify.py).
 """
 from __future__ import annotations
 
@@ -18,9 +20,11 @@ import argparse
 from pathlib import Path
 
 import instagram
+import notify
 import tiktok
 import youtube
-from common import (PublishError, is_due, load_meta, lock_path, log, published_entry, record,
+from common import (MAX_ATTEMPTS, PublishError, PublishPending, clear_failures, count_failure,
+                    gave_up, is_due, load_meta, lock_path, log, published_entry, record,
                     single_instance, video_for)
 
 PUBLISHERS = {"youtube": youtube.publish, "instagram": instagram.publish, "tiktok": tiktok.publish}
@@ -44,7 +48,8 @@ def find_videos(root: Path) -> list[Path]:
 def _due(video: Path, platforms: list[str]) -> bool:
     try:
         meta = load_meta(video)
-        return is_due(meta) and any(not published_entry(video, p) for p in platforms)
+        return is_due(meta) and any(not published_entry(video, p) and gave_up(video, meta, p) is None
+                                    for p in platforms)
     except PublishError as e:
         log("run", f"skipped: {e}")
         return False
@@ -82,8 +87,9 @@ def _run(ap, a) -> int:
     if a.due:
         videos = [v for v in videos if _due(v, platforms)]
         if not videos:
-            return 0  # nothing to do: stay silent (runs every 15 min)
+            return 0  # nothing to do: stay silent (runs every 5 min)
 
+    limited = a.due and not (a.test or a.dry_run or a.force)  # retries of the timer
     failures = 0
     for video in videos:
         print(f"\n=== {video.name} ===")
@@ -93,6 +99,7 @@ def _run(ap, a) -> int:
             log("run", f"ERROR: {e}")
             failures += 1
             continue
+        results, errors, abandoned = {}, {}, set()
         for p in platforms:
             if a.test and p == "instagram":
                 log(p, "no private publishing available, skipped in --test mode.")
@@ -101,18 +108,43 @@ def _run(ap, a) -> int:
             if prev and not a.force and not a.dry_run:
                 log(p, f"already published ({prev.get('url') or 'manually'}), skipped.")
                 continue
+            last_error = gave_up(video, meta, p) if limited else None
+            if last_error is not None:
+                log(p, f"given up after {MAX_ATTEMPTS} failed attempts, skipped.")
+                errors[p] = last_error
+                abandoned.add(p)
+                continue
             try:
                 res = PUBLISHERS[p](video, meta, private=a.test, dry_run=a.dry_run)
                 if res and a.test:
                     log(p, f"--test mode: log not modified (test copy: {res.get('url')}).")
                 elif res:
                     record(video, p, res)
+                    clear_failures(video, p)
+                if res:
+                    results[p] = res
+                continue
+            except PublishPending as e:  # only asked for a status: not an attempt
+                log(p, f"ERROR: {e}")
+                errors[p] = str(e)
+                failures += 1
+                continue
             except PublishError as e:
                 log(p, f"ERROR: {e}")
-                failures += 1
+                errors[p] = str(e)
             except Exception as e:  # unexpected error: carry on with the others
                 log(p, f"Unexpected ERROR: {e!r}")
-                failures += 1
+                errors[p] = repr(e)
+            failures += 1
+            if limited:
+                count = count_failure(video, meta, p, errors[p])
+                log(p, f"Failed attempt {count}/{MAX_ATTEMPTS}.")
+                if count >= MAX_ATTEMPTS:
+                    log(p, "Giving up: change the schedule or run this video by hand.")
+                    abandoned.add(p)
+        if not a.dry_run:  # every platform has answered: recap by e-mail
+            notify.after_run(video, meta, platforms, results, errors, test=a.test,
+                             abandoned=abandoned)
     print(f"\nDone, {failures} error(s).")
     return 1 if failures else 0
 

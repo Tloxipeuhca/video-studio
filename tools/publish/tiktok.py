@@ -23,9 +23,10 @@ import webbrowser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from common import (video_for, PublishError, caption_for, die, load_meta, load_secret, log,
-                    platform_meta, published_entry, record, resolve_cover, save_secret,
-                    single_instance, lock_path, LOOPBACK, free_port, setup_auth_browser)
+from common import (video_for, PublishError, PublishPending, caption_for, die, file_id, load_meta,
+                    load_secret, log, platform_meta, published_entry, read_json, record,
+                    resolve_cover, save_secret, sibling_path, single_instance, lock_path,
+                    write_json, LOOPBACK, free_port, setup_auth_browser)
 
 P = "tiktok"
 API = "https://open.tiktokapis.com/v2"
@@ -49,6 +50,9 @@ def _scopes() -> str:
 SCOPES = _scopes()
 MB = 1024 * 1024
 CHUNK = 10 * MB
+# TikTok may process an upload for much longer than a run waits for it: during this delay the next
+# runs only ask for its status, as uploading again too early gives two drafts
+PENDING_WAIT = timedelta(minutes=60)
 
 
 def _requests():
@@ -205,6 +209,52 @@ def _upload(url: str, video: Path, info: dict) -> None:
             log(P, f"Upload: {math.floor((end + 1) / size * 100)} %")
 
 
+def _finished(st: dict, upload: dict) -> dict | None:
+    """Result of an upload TikTok is done with; None otherwise."""
+    status = st.get("status")
+    if status == "PUBLISH_COMPLETE":
+        ids = st.get("publicaly_available_post_id") or st.get("publicly_available_post_id") or []
+        url = f"https://www.tiktok.com/@{upload['username']}/video/{ids[0]}" if ids else None
+        log(P, f"Published ({upload['privacy']}): {url or 'link available in the app'}")
+        return {"id": ids[0] if ids else upload["publish_id"], "url": url, "mode": upload["mode"],
+                "privacy": upload["privacy"]}
+    if status == "SEND_TO_USER_INBOX":
+        log(P, "Draft sent: open the TikTok app (notifications) to finish posting.")
+        return {"id": upload["publish_id"], "url": None, "mode": "inbox"}
+    return None
+
+
+def _resume(video: Path) -> dict | None:
+    """Follows up the upload a previous run left unconfirmed. None: upload the video."""
+    path = sibling_path(video, "pending.json")  # upload sent and not confirmed yet
+    upload = read_json(path)
+    if not upload or upload["file"] != file_id(video):
+        return None
+    publish_id = upload["publish_id"]
+    until = datetime.fromisoformat(upload["uploaded_at"]) + PENDING_WAIT
+    expired = datetime.now(timezone.utc) >= until
+    try:
+        st = api("post/publish/status/fetch/", {"publish_id": publish_id})
+    except PublishError as e:
+        if not expired:
+            raise
+        log(P, f"The previous upload cannot be checked: {e}")
+        st = {}
+    result = _finished(st, upload)
+    if result:
+        path.unlink()
+        return result
+    if st.get("status") == "FAILED":
+        log(P, f"The previous upload failed ({st.get('fail_reason')}), uploading again.")
+    elif expired:
+        log(P, f"The previous upload is still not done (publish_id {publish_id}), uploading again.")
+    else:
+        raise PublishPending(f"TikTok is still processing the previous upload (publish_id {publish_id}). "
+                             f"Checked again at the next run, no new upload before "
+                             f"{until.astimezone():%H:%M}.")
+    return None
+
+
 def publish(video: Path, meta: dict, *, private: bool = False, dry_run: bool = False,
             mode: str | None = None, **_ignored) -> dict:
     pm = platform_meta(meta, P)
@@ -226,6 +276,11 @@ def publish(video: Path, meta: dict, *, private: bool = False, dry_run: bool = F
         log(P, f"Dry run ({mode} mode):\n" + json.dumps(body, ensure_ascii=False, indent=2))
         return {}
 
+    if not private:  # a --test upload is never followed up
+        earlier = _resume(video)
+        if earlier:
+            return earlier
+
     uname = pm.get("username", "")
     if mode == "direct":
         ci = api("post/publish/creator_info/query/")
@@ -242,6 +297,11 @@ def publish(video: Path, meta: dict, *, private: bool = False, dry_run: bool = F
 
     publish_id, upload_url = init["publish_id"], init["upload_url"]
     _upload(upload_url, video, info)
+    upload = {"publish_id": publish_id, "mode": mode, "privacy": post_info["privacy_level"],
+              "username": uname, "file": file_id(video),
+              "uploaded_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    if not private:
+        write_json(sibling_path(video, "pending.json"), upload)
 
     status = None
     for i in range(120):  # at least 10 minutes
@@ -249,20 +309,16 @@ def publish(video: Path, meta: dict, *, private: bool = False, dry_run: bool = F
         previous, status = status, st.get("status")
         if status != previous or i % 12 == 0:  # on every change, and about once a minute
             log(P, f"Status: {status} (publish_id {publish_id})")
-        if status == "PUBLISH_COMPLETE":
-            ids = st.get("publicaly_available_post_id") or st.get("publicly_available_post_id") or []
-            url = f"https://www.tiktok.com/@{uname}/video/{ids[0]}" if ids else None
-            log(P, f"Published ({post_info['privacy_level']}): {url or 'link available in the app'}")
-            return {"id": ids[0] if ids else publish_id, "url": url, "mode": mode,
-                    "privacy": post_info["privacy_level"]}
-        if status == "SEND_TO_USER_INBOX":
-            log(P, "Draft sent: open the TikTok app (notifications) to finish posting.")
-            return {"id": publish_id, "url": None, "mode": "inbox"}
+        result = _finished(st, upload)
+        if result:
+            if not private:
+                sibling_path(video, "pending.json").unlink(missing_ok=True)
+            return result
         if status == "FAILED":
             raise PublishError(f"TikTok failure: {st.get('fail_reason')}")
         time.sleep(5)
     raise PublishError(f"TikTok processing took too long (last status {status}, publish_id {publish_id}). "
-                       "Check the TikTok app before publishing again.")
+                       "Checked again at the next run; check the TikTok app before publishing by hand.")
 
 
 # --------------------------------------------------------------------------- CLI

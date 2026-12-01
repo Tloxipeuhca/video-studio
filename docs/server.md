@@ -8,7 +8,7 @@ secrets in **gopass**. No secret in clear text on disk. Every installation-speci
 ```
 Windows PC                                   Linux server (VS_SERVER)
   FFmpeg editing ──► push_video.ps1 ──ssh──►  $VS_SERVER_DIR/videos/<folder>/
-                                              systemd timer (15 min): run.py --scan videos --due
+                                              systemd timer (5 min): run.py --scan videos --due
   (or edit directly on Linux)                  └─► YouTube / TikTok, tokens read from and written to gopass
 ```
 
@@ -56,8 +56,17 @@ that the server does not publish it again.
 powershell -ExecutionPolicy Bypass -File tools\deploy\push_video.ps1 videos\2026-11-28_xxx -Schedule "2026-11-28T18:00"
 ```
 
-- `"schedule"` in `publish.json`: the timer publishes at that time (within 15 min).
+- `"schedule"` in `publish.json`: the timer publishes at that time (within 5 min).
   **Without `schedule`, nothing is published automatically**: only by hand with `run.py`.
+- A platform that fails on a scheduled video is retried every 5 min; the platforms already
+  published are skipped. After 12 failed attempts (the first included, counted in `attempts.json`,
+  next to `published.json`) it is given up: a last e-mail says so and the web page shows
+  `Gave up`. To try again, change `schedule` or send a new render; `run.py <folder>` by hand is never
+  limited. To stop the retries earlier, remove `schedule`.
+- TikTok still processing an upload when the run gives up (about 10 min): its id is kept in
+  `pending.json`, next to `published.json`, and the next runs only ask for its status. The video is
+  sent again if TikTok reports a failure, or after 60 min. These status checks are not counted as
+  attempts. To send it again at once, delete `pending.json` (this may give two drafts).
 - TikTok in `inbox` mode: at the scheduled time the video lands as a **draft** in the app; it only
   becomes public once confirmed in TikTok. YouTube publishes directly.
 - The TikTok draft arrives without caption or cover. Caption and hashtags (5 at most) to the PC
@@ -68,6 +77,23 @@ powershell -ExecutionPolicy Bypass -File tools\deploy\push_video.ps1 videos\2026
 - Timer logs: `ssh $VS_SERVER "journalctl --user -u video-studio-publish -n 50"`.
 - Code update: run `deploy_linux.ps1` again. It also replaces the server `.env` with the PC one
   (single source), without touching the videos, `published.json` or gopass.
+
+### Recap e-mail
+
+After a publication (scheduled or run by hand, draft included), `run.py` waits for the answer of
+every platform, then drops one e-mail in the server outbox: TikTok description ready to paste,
+status and link per platform, video details and thumbnail. `mail-ctl` sends it within 5 minutes.
+
+- `.env`: `VS_MAIL_TO` (empty = no e-mail) and `VS_MAIL_CMD`. The server needs a command accepting
+  `send --app --to --subject --html --text --inline`, as `mail-ctl` does.
+- A platform that fails is reported once, not at every retry of the timer; its success, or giving it
+  up, sends a new mail. The last outcome is kept in `notified.json`, next to `published.json`.
+- A mail problem never blocks publishing: it is only logged (`WARNING: recap not sent`).
+- `--test` runs send a `[TEST]` mail, `--dry-run` none. `youtube.py` and `tiktok.py` run directly
+  send none.
+- Layout: `tools/publish/templates/publish_mail.html`.
+- Send it again: `.venv/bin/python tools/publish/notify.py videos/<folder>`; look at it without
+  sending: add `--preview mail.html`.
 
 ## 4. Re-authorizing YouTube or TikTok
 

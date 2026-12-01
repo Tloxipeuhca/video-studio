@@ -72,7 +72,8 @@ published again, unless `--force` is used. A manual upload is recorded by hand:
 
 ## Scheduling
 
-The server timer (every 15 min) publishes the videos whose `schedule` has passed and that are not
-yet in `published.json` for every platform. Accuracy: about 15 min. YouTube publishes directly;
+The server timer (every 5 min) publishes the videos whose `schedule` has passed and that are not
+yet in `published.json` for every platform (failures included, see
+[server.md](server.md#3-daily-use)). Accuracy: about 5 min. YouTube publishes directly;
 TikTok in `inbox` mode drops a draft at the scheduled time, public only once confirmed in the app.
 To move it: change `schedule` and send again with `push_video.ps1`; to cancel: remove the field.

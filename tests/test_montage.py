@@ -1,3 +1,4 @@
+import json
 import shutil
 import subprocess
 import sys
@@ -52,6 +53,15 @@ def test_speed_ramp_has_whole_frames_and_a_group_name():
     assert (tl.start("r"), tl.end("r")) == (1.0, tl.total)
     assert tl.at("r", 10) == pytest.approx(1.0)
     assert tl.at("r", 11) == pytest.approx(tl.total)
+
+
+def test_timeline_export_names_a_speed_ramp_once(tmp_path):
+    tl = timeline(dict(name="a", s=0, e=1), *ek.speed_ramp("r", 10, 11, start=1.0, end=0.5, steps=3),
+                  dict(name="end", s=12, e=13))
+    tl.export(tmp_path / "out.timeline.json")
+    data = json.loads((tmp_path / "out.timeline.json").read_text(encoding="utf-8"))
+    assert [s["name"] for s in data["segments"]] == ["a", "r", "end"] and data["total"] == tl.total
+    assert (data["segments"][1]["start"], data["segments"][1]["end"]) == (1.0, round(tl.end("r"), 3))
 
 
 def test_point_follows_crop_and_zoom():
@@ -141,6 +151,7 @@ def test_render_with_every_effect(tmp_path):
     ]
     assert ek.render(src, out, tl, overlays, [(0.1, "scratch", 0.3, {})], glitches=[(1.1, 0.1)],
                      loudness=-16, cover_at=tl.total - 0.1)
+    assert (tmp_path / "out.timeline.json").is_file()
     assert duration(out, "v:0") == pytest.approx(tl.total, abs=0.05)
     assert duration(out, "a:0") == pytest.approx(tl.total, abs=0.05)
 

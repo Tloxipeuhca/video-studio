@@ -138,6 +138,13 @@ The word times are given by hand: there is no automatic transcription.
 
 `ek.normalize_loudness(video, out, -14)` also works on an already rendered video.
 
+## Timeline file
+
+After a render, `render()` writes `<video>.timeline.json` next to the video: the name and the output
+times of each segment (a speed ramp counts as one). `push_video.ps1` sends it with `output/`, and the
+statistics use it to name the segment where viewers leave. Give segments names that mean something
+(`"bike theft"`, not `"s3"`).
+
 ## Sound effects
 
 `sfx` events are `(time, kind, gain, options)`.
