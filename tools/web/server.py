@@ -39,7 +39,7 @@ from settings import get  # noqa: E402
 P = "web"
 STATIC = Path(__file__).resolve().parent / "static"
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-         "/style.css": ("style.css", "text/css")}
+         "/performance.js": ("performance.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
 SECRET_NAME = "web.proxy.json"
 SECRET_HEADER = "X-VS-Proxy-Secret"
 ACCESS_HEADER = "X-VS-Access"  # set by the proxy route: "sso" or "lan"
@@ -76,6 +76,9 @@ ROUTES = [
     ("GET", r"/api/dashboard", lambda s, q: s.dashboard(q.get("refresh", "cached"))),
     ("GET", r"/api/youtube/analytics", lambda s, q: s.analytics_videos()),
     ("GET", r"/api/youtube/audience", lambda s, q: s.audience()),
+    ("GET", r"/api/reports", lambda s, q: s.reports()),
+    ("POST", r"/api/studio-figures/(youtube|tiktok)/([A-Za-z0-9_.-]{1,128})",
+     lambda s, b, p, i: s.save_figures(p, i, b)),
     ("GET", rf"/api/youtube/videos/{ID}/analytics", lambda s, q, i: s.analytics(i)),
     ("GET", rf"/api/youtube/videos/{ID}/comments", lambda s, q, i: s.comments(i)),
     ("GET", rf"/api/youtube/videos/{ID}", lambda s, q, i: s.video(i)),

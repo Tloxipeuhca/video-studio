@@ -20,6 +20,72 @@ powershell -ExecutionPolicy Bypass -File tools\deploy\open_stats.ps1 -Refresh   
 The page is copied to `%TEMP%` and opened in the browser. It is self-contained (no script, no
 external resource) and nothing is exposed on the network.
 
+## What performs: the three pillars
+
+Each video is judged on three pillars (`tools/stats/diagnose.py`); the web page shows them in the
+**Stats** window of a video.
+
+| Pillar | Deciding figure, YouTube | Deciding figure, TikTok |
+|---|---|---|
+| Hook | share still watching at 3 s (retention curve); none until YouTube Analytics has the video (nothing is typed for YouTube) | still there at 2 s, typed from TikTok Studio |
+| Retention | average percentage watched | average watch time (typed) divided by the length |
+| Spread | shares per 1,000 views | shares per 1,000 views |
+
+Also shown: saves (YouTube: additions to playlists, *Watch later* included; TikTok: favourites,
+typed), comments and likes per 1,000 views, subscribers gained, end of the curve, biggest drop within
+2 seconds (after the first 3), views about 24 hours after publication, sources and audience.
+
+**Verdict of a figure.** It is compared with the median of the *other* videos of the same platform,
+once 5 of them have 500 views: ▲ 10 % or more above, = within 10 %, ▼ 10 % or more below. Until then,
+with these starting values (they are not rules of the platforms; change them in `diagnose.py`):
+
+| Figure | Good from | Weak under |
+|---|---|---|
+| Stayed to watch | 75 % | 60 % |
+| Still watching at 3 s (YouTube) or 2 s (TikTok) | 80 % | 65 % |
+| Watched on average | 90 % | 70 % |
+| Shares per 1,000 views | 5 | 2 |
+| Saves or favourites per 1,000 views | 5 | 2 |
+| Comments per 1,000 views | 2 | 0.5 |
+
+Under 200 views there is no verdict.
+
+**Limits of the figures.**
+
+- No *viewed vs swiped away* through the API, so no *Stayed to watch*. The *engaged views* of the API are
+  shown as such, once Analytics has the video, and are not that figure.
+- YouTube Studio shows figures in real time (sources, watch time, subscribers, swipe-away share) that no
+  API gives for 2 to 3 days. Nothing is read from Studio itself: that would need a Google session on the
+  server, and YouTube does not allow it. The live counter of the API can also trail Studio on a new video.
+- Views per hour: for 72 hours after publication, a YouTube video is sampled every 15 minutes
+  (`collect.py --recent`, 2 quota units, timer `video-studio-stats-recent`); the Reach part of its
+  window shows the views gained in each of the last 24 hours. Older videos keep the 6-hour rhythm.
+- YouTube Analytics is 2 to 3 days behind: a new video shows *Waiting*, with its live comments and
+  likes. Ratios use the views of Analytics, not the live counter.
+- The retention curve is read for the 50 most recent videos.
+- TikTok's API gives views, likes, comments and shares only. Typed figures are kept in
+  `stats/studio.json` with the date and the views of that day (favourites are divided by those views).
+- Views at 24 h need the history of that day (a sample every 6 hours).
+
+## Lessons for the next video
+
+The verdicts of the 7 latest videos of each platform are summed up: one **priority**, then for each
+pillar *Keep*, *Adjust* or *Change*, the best and the weakest video, and the advice video by video.
+The web page shows it in the **Next video** tab; **Copy for creation** copies it as text.
+
+Before editing a new video:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\deploy\pull_feedback.ps1            # -Cached: no new reading
+```
+
+This writes `videos\RETOURS.md` (from `stats/RETOURS.md` on the server, command
+`.venv/bin/python tools/stats/feedback.py`). The folder name of each video leads to its notes and its
+editing script. When the video was rendered with editkit, the biggest drop is named after the segment
+of the edit ([editing.md](editing.md#timeline-file)).
+
+With few videos, these are leads to test, not proven rules.
+
 ## Replying to YouTube comments
 
 ```powershell
@@ -71,9 +137,12 @@ Until then, the page shows "scope missing" messages. `video.list` returns public
 | `history.jsonl` | one line per video and per collection (timestamp, counters): the basis of the changes |
 | `latest.json` | last full state: videos, counters, comments, errors |
 | `index.html` | the summary page |
+| `analytics.json` | last reading of YouTube Analytics, used by the verdicts |
+| `studio.json` | figures typed on the web page from TikTok Studio (TikTok's API gives no watch figure) |
+| `RETOURS.md` | lessons for the next video |
 
 Server commands: `.venv/bin/python tools/stats/collect.py` (collect + page), `--render` (page only,
-no network call), `--no-comments`. Timer logs: `journalctl --user -u video-studio-stats -n 20`.
+no network call), `--no-comments`, `--recent` (counters of the videos under 72 h only). Timer logs: `journalctl --user -u video-studio-stats -n 20`.
 
 ## Quotas
 

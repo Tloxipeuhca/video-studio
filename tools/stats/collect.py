@@ -20,20 +20,24 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import threading
 from datetime import datetime, timedelta, timezone
+from itertools import takewhile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "publish"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from common import PublishError, log, read_json  # noqa: E402
+from common import PublishError, gave_up, log, read_json  # noqa: E402
 from render import ACCOUNT_ID, render  # noqa: E402
 
 STATS = ROOT / "stats"
 P = "stats"
+RECENT_HOURS = 72    # a YouTube video this young is sampled every 15 minutes (--recent)
+RECENT_UPLOADS = 10  # latest uploads looked at by --recent
 
 
 def now_utc() -> datetime:
@@ -47,7 +51,11 @@ def local_videos() -> list[dict]:
     for meta_path in sorted((ROOT / "videos").glob("*/publish.json")):
         meta = read_json(meta_path, {}) or {}
         pub = read_json(meta_path.with_name("published.json"), {}) or {}
+        video = meta_path.parent / (meta.get("video") or "")
+        given_up = [p for p in ("youtube", "tiktok")
+                    if meta.get("video") and gave_up(video, meta, p) is not None]
         out.append({"folder": meta_path.parent.name, "title": meta.get("title", ""),
+                    "gave_up": given_up,
                     "caption": meta.get("caption") or meta.get("title", ""),
                     "meta": meta, "published": pub,
                     "youtube_id": (pub.get("youtube") or {}).get("id"),
@@ -64,7 +72,8 @@ def match_tiktok(video: dict, local: list[dict]) -> str | None:
     """Links a TikTok video to a project folder: by id, otherwise by the start of the caption.
 
     In draft (inbox) mode, TikTok does not return the id of the final video, so the first 20
-    alphanumeric characters of the caption are compared, then the upload date breaks ties.
+    alphanumeric characters of the caption are compared. Among several matches (episodes of a series
+    start alike), the longest common start wins, then the upload date breaks ties.
     """
     for lv in local:
         if lv["tiktok_id"] and lv["tiktok_id"] == video["id"]:
@@ -72,6 +81,10 @@ def match_tiktok(video: dict, local: list[dict]) -> str | None:
     desc = _norm(video.get("title", ""))
     candidates = [lv for lv in local
                   if desc and _norm(lv["caption"])[:20] and desc.startswith(_norm(lv["caption"])[:20])]
+    if len(candidates) > 1:
+        common = {lv["folder"]: sum(1 for _ in takewhile(lambda pair: pair[0] == pair[1],
+                                                         zip(desc, _norm(lv["caption"])))) for lv in candidates}
+        candidates = [lv for lv in candidates if common[lv["folder"]] == max(common.values())]
     if len(candidates) > 1 and video.get("published"):
         when = datetime.fromisoformat(video["published"])
 
@@ -121,6 +134,36 @@ def aspect_ratio(width, height) -> float | None:
     return round(width / height, 4) if width > 0 and height > 0 else None
 
 
+def iso_seconds(text: str | None) -> int | None:
+    """Seconds of an ISO 8601 duration of the YouTube API ("PT1M5S"); None if unknown or zero."""
+    match = re.fullmatch(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?", text or "")
+    if not match:
+        return None
+    days, hours, minutes, seconds = (int(g or 0) for g in match.groups())
+    return days * 86400 + hours * 3600 + minutes * 60 + seconds or None
+
+
+def youtube_videos_of(svc, ids: list[str]) -> list[dict]:
+    videos = []
+    for i in range(0, len(ids), 50):
+        resp = svc.videos().list(part="snippet,statistics,status,player,contentDetails", maxHeight=720,
+                                 id=",".join(ids[i:i + 50])).execute()
+        for v in resp.get("items", []):
+            st = v.get("statistics", {})
+            videos.append({
+                "platform": "youtube", "id": v["id"], "title": v["snippet"]["title"],
+                "published": v["snippet"]["publishedAt"].replace("Z", "+00:00"),
+                "privacy": v.get("status", {}).get("privacyStatus"),
+                "publish_at": v.get("status", {}).get("publishAt"),
+                "ratio": aspect_ratio((v.get("player") or {}).get("embedWidth"),
+                                      (v.get("player") or {}).get("embedHeight")),
+                "url": f"https://www.youtube.com/watch?v={v['id']}",
+                "duration": iso_seconds((v.get("contentDetails") or {}).get("duration")),
+                "views": int(st.get("viewCount", 0)), "likes": int(st.get("likeCount", 0)),
+                "comments": int(st.get("commentCount", 0)), "shares": None})
+    return videos
+
+
 def youtube_collect(with_comments: bool = True, svc=None) -> tuple[list[dict], list[dict], str | None]:
     if svc is None:
         import youtube
@@ -138,22 +181,7 @@ def youtube_collect(with_comments: bool = True, svc=None) -> tuple[list[dict], l
         if not token:
             break
 
-    videos = []
-    for i in range(0, len(ids), 50):
-        resp = svc.videos().list(part="snippet,statistics,status,player", maxHeight=720,
-                                 id=",".join(ids[i:i + 50])).execute()
-        for v in resp.get("items", []):
-            st = v.get("statistics", {})
-            videos.append({
-                "platform": "youtube", "id": v["id"], "title": v["snippet"]["title"],
-                "published": v["snippet"]["publishedAt"].replace("Z", "+00:00"),
-                "privacy": v.get("status", {}).get("privacyStatus"),
-                "publish_at": v.get("status", {}).get("publishAt"),
-                "ratio": aspect_ratio((v.get("player") or {}).get("embedWidth"),
-                                      (v.get("player") or {}).get("embedHeight")),
-                "url": f"https://www.youtube.com/watch?v={v['id']}",
-                "views": int(st.get("viewCount", 0)), "likes": int(st.get("likeCount", 0)),
-                "comments": int(st.get("commentCount", 0)), "shares": None})
+    videos = youtube_videos_of(svc, ids)
 
     comments = []
     if with_comments and ids:
@@ -357,11 +385,58 @@ def collect(with_comments: bool = True, history: bool = True, svc=None) -> dict:
     return state
 
 
+def collect_recent(svc=None) -> int:
+    """Counters of the latest YouTube videos (published less than RECENT_HOURS ago), nothing else.
+
+    Cheap (2 quota units): run every 15 minutes, it gives the views per hour of a new video, which the
+    API Analytics (2 to 3 days late) cannot. Comments, TikTok and the older videos wait for the full run.
+    """
+    if svc is None:
+        import youtube
+        svc = youtube.service()
+    previous = read_json(STATS / "latest.json", {}) or {}
+    if not previous.get("videos"):
+        log(P, "No full collection yet: nothing to refresh.")
+        return 1
+    uploads = svc.channels().list(part="contentDetails", mine=True).execute()["items"][0][
+        "contentDetails"]["relatedPlaylists"]["uploads"]
+    page = svc.playlistItems().list(part="contentDetails", playlistId=uploads, maxResults=RECENT_UPLOADS).execute()
+    fresh = youtube_videos_of(svc, [it["contentDetails"]["videoId"] for it in page.get("items", [])])
+    ts = now_utc()
+    limit = ts - timedelta(hours=RECENT_HOURS)
+    fresh = [v for v in fresh if (parse_iso(v["published"]) or ts) >= limit]
+    if not fresh:
+        return 0
+    local = local_videos()
+    by_id = {v["id"]: v for v in fresh}
+    for v in fresh:
+        v["folder"] = match_youtube(v, local)
+    videos = [by_id.pop(v["id"], v) if v["platform"] == "youtube" else v for v in previous["videos"]]
+    videos += list(by_id.values())  # published since the last full collection
+    state = previous | {"collected_at": ts.isoformat(), "videos": videos}
+    append_history(fresh, ts.isoformat())
+    write_state(state)
+    log(P, f"Recent: {len(fresh)} YouTube video(s) sampled.")
+    return 0
+
+
+def parse_iso(text: str | None) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat((text or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="YouTube + TikTok statistics")
     ap.add_argument("--render", action="store_true", help="rebuild the page from latest.json, no network call")
     ap.add_argument("--no-comments", action="store_true")
+    ap.add_argument("--recent", action="store_true",
+                    help="only sample the counters of the YouTube videos of the last 72 h (every 15 min)")
     a = ap.parse_args()
+    if a.recent:
+        return collect_recent()
     if a.render:
         state = read_json(STATS / "latest.json")
         if not state:

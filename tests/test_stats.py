@@ -27,6 +27,14 @@ def test_match_tiktok_by_caption():
     assert collect.match_tiktok({"id": "1", "title": "Something else entirely"}, LOCAL) is None
 
 
+def test_match_tiktok_series():
+    local = [{"folder": f"ep{n}", "caption": f"How to Fail at Life in GTA 6 #0{n} - Title", "tiktok_id": None,
+              "tiktok_at": f"2026-11-2{n}T18:00:00+00:00"} for n in (1, 2)]
+    # confirmed late, closer to the date of the other episode
+    v = {"id": "1", "title": "How to Fail at Life in GTA 6 #01 - Title #fyp", "published": "2026-11-22T19:00:00+00:00"}
+    assert collect.match_tiktok(v, local) == "ep1"
+
+
 def _thread(author_channel, reply_channels=()):
     return {"snippet": {"videoId": "yt1", "totalReplyCount": len(reply_channels), "topLevelComment": {
         "id": "c1", "snippet": {"authorDisplayName": "Bob", "authorChannelId": {"value": author_channel},
@@ -85,3 +93,59 @@ def test_account_followers(tmp_path, monkeypatch):
 def test_render_empty():
     html = render.render({"collected_at": "", "videos": [], "comments": [], "errors": []}, [])
     assert "No video collected" in html
+
+def test_hourly_views_counts_back_from_the_latest_sample():
+    from datetime import datetime, timedelta, timezone
+    start = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    quarters = [(start + timedelta(minutes=15 * i), {"views": 10 * i}) for i in range(13)]  # 40 views an hour
+    assert render.hourly_views(quarters, hours=3) == [40, 40, 40]
+    assert render.hourly_views(quarters[:1]) == []
+    # a 6-hour gap cannot be split into hours: those hours are unknown, the recent ones still count
+    gap = [(start, {"views": 0}), (start + timedelta(hours=6), {"views": 600})] + [
+        (start + timedelta(hours=6, minutes=15 * i), {"views": 600 + 10 * i}) for i in range(1, 5)]
+    assert render.hourly_views(gap, hours=3) == [None, None, 40]
+
+
+def test_recent_collection_replaces_only_the_young_videos(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setattr(collect, "STATS", tmp_path)
+    monkeypatch.setattr(collect, "local_videos", lambda: [])
+    now = collect.now_utc()
+    old = {"platform": "youtube", "id": "old", "views": 5, "published": (now - timedelta(days=9)).isoformat()}
+    tiktok = {"platform": "tiktok", "id": "t", "views": 7, "published": now.isoformat()}
+    young = {"platform": "youtube", "id": "new", "views": 3, "published": (now - timedelta(hours=1)).isoformat()}
+    collect.write_state({"collected_at": "2026-12-01T00:00:00+00:00", "videos": [old, young, tiktok], "comments": ["c"]})
+
+    class Call:
+        def __init__(self, result):
+            self.result = result
+
+        def execute(self):
+            return self.result
+
+    class Service:
+        def channels(self):
+            return self
+
+        def playlistItems(self):
+            return self
+
+        def videos(self):
+            return self
+
+        def list(self, **kwargs):
+            if "playlistId" in kwargs:
+                return Call({"items": [{"contentDetails": {"videoId": "new"}}, {"contentDetails": {"videoId": "old"}}]})
+            if kwargs.get("mine"):
+                return Call({"items": [{"contentDetails": {"relatedPlaylists": {"uploads": "u"}}}]})
+            return Call({"items": [
+                {"id": "new", "snippet": {"title": "n", "publishedAt": young["published"]}, "statistics": {"viewCount": "90"}},
+                {"id": "old", "snippet": {"title": "o", "publishedAt": old["published"]}, "statistics": {"viewCount": "6"}}]})
+
+    assert collect.collect_recent(Service()) == 0
+    state = collect.read_json(tmp_path / "latest.json")
+    views = {v["id"]: v["views"] for v in state["videos"]}
+    assert views == {"old": 5, "new": 90, "t": 7} and state["comments"] == ["c"]
+    history = collect.load_history()
+    assert [(h["id"], h["views"]) for h in history] == [("new", 90)]
+

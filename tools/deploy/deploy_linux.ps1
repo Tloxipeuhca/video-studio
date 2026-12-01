@@ -1,7 +1,7 @@
 ﻿# deploy_linux.ps1 - Deploys video-studio to the server (VS_SERVER:VS_SERVER_DIR from .env) and sets up its .venv
 #
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\deploy_linux.ps1
-#   powershell -ExecutionPolicy Bypass -File tools\deploy\deploy_linux.ps1 -InstallTimer    # + systemd timers (publishing 15 min, statistics 6 h)
+#   powershell -ExecutionPolicy Bypass -File tools\deploy\deploy_linux.ps1 -InstallTimer    # + systemd timers (publishing 5 min, statistics 6 h, new videos 15 min)
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\deploy_linux.ps1 -InstallWeb      # + web page container (docs\web.md)
 #
 # Sent: tools/, assets/, docs/, tests/, requirements*.txt, pytest.ini, README.md, .env.example, .env
@@ -46,7 +46,7 @@ if (-not $SkipTests) {
 
 if ($InstallTimer) {
     Write-Host "`n=== systemd timers (user) ===" -ForegroundColor Cyan
-    Invoke-Remote $Target "mkdir -p ~/.config/systemd/user && for u in publish stats; do sed 's|@VS_SERVER_DIR@|$RemoteDir|g' tools/deploy/systemd/video-studio-`$u.service > ~/.config/systemd/user/video-studio-`$u.service && cp tools/deploy/systemd/video-studio-`$u.timer ~/.config/systemd/user/; done && systemctl --user daemon-reload && systemctl --user enable --now video-studio-publish.timer video-studio-stats.timer && systemctl --user list-timers 'video-studio-*' --no-pager"
+    Invoke-Remote $Target "mkdir -p ~/.config/systemd/user && for u in publish stats stats-recent; do sed 's|@VS_SERVER_DIR@|$RemoteDir|g' tools/deploy/systemd/video-studio-`$u.service > ~/.config/systemd/user/video-studio-`$u.service && cp tools/deploy/systemd/video-studio-`$u.timer ~/.config/systemd/user/; done && systemctl --user daemon-reload && systemctl --user enable --now video-studio-publish.timer video-studio-stats.timer video-studio-stats-recent.timer && systemctl --user list-timers 'video-studio-*' --no-pager"
     Write-Host "To run them without an open session: ssh $Target 'sudo loginctl enable-linger `$USER'" -ForegroundColor Yellow
 }
 

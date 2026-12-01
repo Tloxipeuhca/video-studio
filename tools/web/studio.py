@@ -8,10 +8,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 import threading
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,11 +20,14 @@ sys.path.insert(0, str(ROOT / "tools" / "publish"))
 sys.path.insert(0, str(ROOT / "tools" / "stats"))
 
 import collect  # noqa: E402
+import diagnose  # noqa: E402
 import reply  # noqa: E402
-from caption import limit_hashtags  # noqa: E402
-from common import (PublishError, caption_for, log, parse_schedule, read_json,  # noqa: E402
-                    lock_path, single_instance)
-from render import ACCOUNT_ID, delta_24h, series  # noqa: E402
+import watch  # noqa: E402
+from caption import HASHTAG, limit_hashtags  # noqa: E402
+from common import (MAX_ATTEMPTS, PublishError, caption_for, log, parse_schedule,  # noqa: E402
+                    read_json, lock_path, single_instance)
+from render import ACCOUNT_ID, delta_24h, hourly_views, series  # noqa: E402
+from watch import end_ratio, report_rows  # noqa: E402,F401
 
 P = "web"
 MEDIA_TYPES = {"video": {".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm",
@@ -34,11 +38,8 @@ REFRESH_AUTO = 300   # seconds: automatic refresh of the counters (YouTube quota
 REFRESH_FORCE = 15   # seconds: minimum delay between two manual refreshes
 ANALYTICS_TTL = 3600  # seconds: watch statistics move slowly (days of delay)
 ANALYTICS_RETRY = 60
-ANALYTICS_VIDEOS = 50  # most recent videos whose end-of-video retention is read
-ANALYTICS_START = "2020-01-01"
-ANALYTICS_METRICS = ("views", "engagedViews", "estimatedMinutesWatched", "averageViewDuration",
-                     "averageViewPercentage", "subscribersGained", "shares", "likes")
 TIMER_PLATFORMS = ("youtube", "tiktok")  # platforms published by the systemd timer (run.py default)
+TRAILING_HASHTAGS = re.compile(rf"(?:\s*{HASHTAG.pattern})+\s*$")
 PRIVACY = ("public", "unlisted", "private")
 TIKTOK_PRIVACY = {"PUBLIC_TO_EVERYONE": ("public", "Public"), "SELF_ONLY": ("private", "Only me"),
                   "MUTUAL_FOLLOW_FRIENDS": ("restricted", "Friends"),
@@ -53,6 +54,19 @@ class AnalyticsUnavailable(PublishError):
     """Watch statistics cannot be read (missing permission or API)."""
 
 
+def is_recent(video: dict, now: datetime) -> bool:
+    """Published less than 72 hours ago: sampled every 15 minutes, so its hours can be drawn."""
+    published = parse_date(video.get("published"))
+    return bool(published) and now - published < timedelta(hours=collect.RECENT_HOURS)
+
+
+def thin(values: list, size: int = 40) -> list:
+    """At most `size` values spread over the whole list, the last one kept."""
+    if len(values) <= size:
+        return values
+    return [values[round(i * (len(values) - 1) / (size - 1))] for i in range(size)]
+
+
 def parse_date(value: str | None) -> datetime | None:
     if not value:
         return None
@@ -65,10 +79,11 @@ def parse_date(value: str | None) -> datetime | None:
 
 # ------------------------------------------------------------------- visibility
 def visibility(platform: str, entry: dict | None, video: dict | None, meta: dict | None,
-               platform_ok: bool, now: datetime) -> dict:
+               platform_ok: bool, now: datetime, given_up: bool = False) -> dict:
     """Who can see a video on a platform.
 
-    entry: line of published.json; video: what the platform API returned; meta: publish.json.
+    entry: line of published.json; video: what the platform API returned; meta: publish.json;
+    given_up: the server stopped retrying (attempts.json).
     state: public | unlisted | private | restricted | scheduled | draft | planned | none | unknown
     """
     def out(state: str, label: str, detail: str = "") -> dict:
@@ -117,8 +132,44 @@ def visibility(platform: str, entry: dict | None, video: dict | None, meta: dict
     except PublishError:
         return out("unknown", "Not published", "invalid schedule date")
     if at <= now:
-        return out("planned", "Due", f"the server publishes within 15 min, {planned}")
+        if given_up:
+            return out("none", "Gave up",
+                       f"{MAX_ATTEMPTS} failed attempts: change the schedule to try again")
+        return out("planned", "Due", f"the server publishes within 5 min, {planned}")
     return out("planned", "Planned", f"{at:%Y-%m-%d %H:%M}, {planned}")
+
+
+# ------------------------------------------------------------------- video info
+def platform_texts(meta: dict, published: dict) -> list[dict]:
+    """What each platform receives, YouTube first, and what differs from YouTube on the others.
+
+    "body" is the text without the hashtags that end it. Line breaks and the order or case of the
+    hashtags do not count as differences.
+    """
+    names = ["youtube", "tiktok"]
+    if "instagram" in meta or "instagram" in published:
+        names.append("instagram")
+    rows = []
+    for name in names:
+        pm = meta.get(name) or {}
+        row = {"platform": name, "dropped": []}
+        if name == "youtube":
+            row |= {"title": pm.get("title") or meta.get("title", ""),
+                    "tags": pm.get("tags") or meta.get("tags", [])}
+            text = pm.get("description") or meta.get("description", "")
+        elif name == "tiktok":
+            text, row["dropped"] = limit_hashtags(caption_for(meta, name))
+        else:
+            text = caption_for(meta, name)
+        row |= {"text": text, "body": TRAILING_HASHTAGS.sub("", text).strip(),
+                "hashtags": list(dict.fromkeys(HASHTAG.findall(text)))}
+        if rows:
+            youtube = rows[0]
+            row["differs"] = {
+                "text": row["body"].split() != youtube["body"].split(),
+                "hashtags": {t.lower() for t in row["hashtags"]} != {t.lower() for t in youtube["hashtags"]}}
+        rows.append(row)
+    return rows
 
 
 # -------------------------------------------------------------------- dashboard
@@ -137,20 +188,23 @@ def build_dashboard(state: dict, history: list[dict], local: list[dict], now: da
         else:
             orphans.append(v)
 
-    def platform_row(platform: str, entry, video, meta) -> dict:
-        row = {"platform": platform, **visibility(platform, entry, video, meta, platform not in failed, now)}
+    def platform_row(platform: str, entry, video, meta, given_up=False) -> dict:
+        row = {"platform": platform,
+               **visibility(platform, entry, video, meta, platform not in failed, now, given_up)}
         if not video:
             return row | {"url": (entry or {}).get("url")}
         pts = series(history, platform, video["id"])
         collected = parse_date(state.get("collected_at"))
         if collected and not video.get("stale") and (not pts or pts[-1][0] < collected):
             pts.append((collected, video))
+        hourly = hourly_views(pts) if is_recent(video, now) else []
         return row | {
             "ratio": video.get("ratio"), "duration": video.get("duration"),
             "id": video["id"], "url": video.get("url"), "title": video.get("title"),
             "published": video.get("published"), "views": video.get("views"), "likes": video.get("likes"),
             "comments": video.get("comments"), "shares": video.get("shares"), "stale": bool(video.get("stale")),
-            "delta24": delta_24h(pts, "views"), "trend": [p[1]["views"] for p in pts[-40:]],
+            "delta24": delta_24h(pts, "views"), "trend": thin([p[1]["views"] for p in pts]),
+            "hourly": hourly if len([x for x in hourly if x is not None]) >= 3 else [],
             "pending": sum(1 for c in pending if platform == "youtube" and c["video_id"] == video["id"])}
 
     items = []
@@ -163,7 +217,8 @@ def build_dashboard(state: dict, history: list[dict], local: list[dict], now: da
             if platform == "instagram" and not entry:
                 continue
             for video in videos or [None]:
-                rows.append(platform_row(platform, entry, video, meta))
+                rows.append(platform_row(platform, entry, video, meta,
+                                         platform in lv.get("gave_up", ())))
         youtube_id = next((r.get("id") for r in rows if r["platform"] == "youtube" and r.get("id")), None)
         dates = [r["published"] for r in rows if r.get("published")]
         text, _ = limit_hashtags(caption_for(meta, "tiktok"))
@@ -222,17 +277,20 @@ def check_text(text) -> str:
     return reply.check_text(text)
 
 
-def report_rows(response: dict) -> list[dict]:
-    names = [h["name"] for h in response.get("columnHeaders", [])]
-    return [dict(zip(names, row)) for row in response.get("rows") or []]
-
-
-def end_ratio(retention: list[dict]):
-    """Share of views still watching at the very end (above 1 when the end is replayed)."""
-    if not retention:
+def studio_value(field: str, raw):
+    """A figure typed on the page, checked; None if left empty. A comma may separate the decimals."""
+    text = "" if raw is None else str(raw).strip().replace(",", ".").rstrip("%").strip()
+    if not text:
         return None
-    last = max(retention, key=lambda r: r["elapsedVideoTimeRatio"])
-    return last["audienceWatchRatio"] if last["elapsedVideoTimeRatio"] >= 0.99 else None
+    count = field == "favourites"
+    limit = 1_000_000_000 if count else 36_000 if field == "avgWatchSeconds" else 100
+    try:
+        value = int(text) if count else float(text)
+    except ValueError:
+        raise PublishError(f"{field}: {'a whole number' if count else 'a number'} is expected.") from None
+    if not 0 <= value <= limit:  # also refuses "nan" and "inf"
+        raise PublishError(f"{field}: between 0 and {limit}.")
+    return value
 
 
 def media_file(folder: Path, meta: dict, kind: str) -> tuple[Path, str] | None:
@@ -306,7 +364,7 @@ def check_schedule(schedule: str, published: dict, confirmed) -> None:
     missing = [p for p in TIMER_PLATFORMS if p not in published]
     if missing and at <= datetime.now(timezone.utc) and not confirmed:
         raise NeedsConfirmation(f"This date has passed: the server will publish on {', '.join(missing)} "
-                                "within 15 minutes.")
+                                "within 5 minutes.")
 
 
 class Studio:
@@ -321,6 +379,7 @@ class Studio:
         self._auth_lock = threading.Lock()
         self._collect_lock = threading.Lock()
         self._state_lock = threading.Lock()
+        self._figures_lock = threading.Lock()
 
     # ------------------------------------------------------------------ YouTube
     def youtube(self):
@@ -530,15 +589,6 @@ class Studio:
                 "Google Cloud, then run tools\\deploy\\auth_tunnel.ps1 youtube on the PC.")
         return build("youtubeAnalytics", "v2", credentials=creds, cache_discovery=False)
 
-    def _report(self, svc, metrics, dimensions: str, videos: str, **extra) -> list[dict]:
-        return report_rows(svc.reports().query(
-            ids="channel==MINE", startDate=ANALYTICS_START, endDate=date.today().isoformat(),
-            metrics=",".join(metrics), dimensions=dimensions, filters=f"video=={videos}", **extra).execute())
-
-    def _retention(self, svc, video_id: str) -> list[dict]:
-        return self._report(svc, ("audienceWatchRatio", "relativeRetentionPerformance"),
-                            "elapsedVideoTimeRatio", video_id)
-
     def _cached(self, key: str, read) -> dict:
         """One collection per hour; a refusal is explained and retried after a minute."""
         with self._analytics_lock:
@@ -561,52 +611,104 @@ class Studio:
             self._analytics_cache[key] = (time.monotonic() + ttl, value)
             return value
 
-    def _youtube_ids(self) -> list[str]:
-        videos = [v for v in self.state().get("videos", []) if v["platform"] == "youtube"]
-        return [v["id"] for v in sorted(videos, key=lambda v: v.get("published") or "", reverse=True)]
+    def _youtube_videos(self) -> tuple[list[str], dict]:
+        return watch.youtube_videos(self.state())
 
     def analytics_videos(self) -> dict:
-        """Summary of every YouTube video: average percentage watched, share still there at the end."""
+        """Summary of every YouTube video: percentage watched, hook, end and biggest drop of the curve."""
         def read(svc):
-            ids = self._youtube_ids()[:200]
-            if not ids:
-                return {"videos": {}}
-            rows = self._report(svc, ANALYTICS_METRICS, "video", ",".join(ids), sort="-views", maxResults=200)
-            videos = {r.pop("video"): r for r in rows}
-            for video_id in ids[:ANALYTICS_VIDEOS]:
-                if video_id in videos:
-                    videos[video_id]["endRatio"] = end_ratio(self._retention(svc, video_id))
+            ids, durations = self._youtube_videos()
+            videos = watch.summaries(svc, ids, durations)
+            if videos:
+                watch.save_snapshot(videos)
             return {"videos": videos}
         return self._cached("*", read)
 
     def analytics(self, video_id: str) -> dict:
         """Detailed watch statistics of one video."""
-        if video_id not in self._youtube_ids():
+        ids, durations = self._youtube_videos()
+        if video_id not in ids:
             raise PublishError("Video not found on your channel.")
 
         def read(svc):
-            summary = self._report(svc, ANALYTICS_METRICS, "video", video_id, sort="-views", maxResults=1)
-            retention = self._retention(svc, video_id)
-            try:  # YouTube gives nothing below a minimum audience, and may refuse the report
-                viewers = self._report(svc, ("viewerPercentage",), "ageGroup,gender", video_id)
-            except Exception as e:  # noqa: BLE001
-                log(P, f"analytics, age and gender of {video_id}: {e}")
-                viewers = None
+            summary = watch.report(svc, watch.METRICS, "video", video_id, sort="-views", maxResults=1)
+            curve = watch.retention(svc, video_id)
+
+            def optional(what: str, get):
+                try:  # YouTube gives nothing below a minimum audience, and may refuse a report
+                    return get()
+                except Exception as e:  # noqa: BLE001
+                    log(P, f"analytics, {what} of {video_id}: {e}")
+                    return None
+
+            viewers = optional("age and gender", lambda: watch.report(
+                svc, ("viewerPercentage",), "ageGroup,gender", video_id))
+            days = optional("days", lambda: watch.report(svc, ("views",), "day", video_id))
             return {
-                "summary": summary[0] if summary else None, "endRatio": end_ratio(retention),
-                "retention": retention, "viewers": viewers,
-                "sources": self._report(svc, ("views", "estimatedMinutesWatched"),
+                "summary": summary[0] if summary else None, **watch.curve_figures(curve, durations.get(video_id)),
+                "retention": curve, "viewers": viewers,
+                "until": max((d["day"] for d in days), default=None) if days else None,
+                "sources": watch.report(svc, ("views", "estimatedMinutesWatched"),
                                         "insightTrafficSourceType", video_id, sort="-views"),
-                "countries": self._report(svc, ("views", "estimatedMinutesWatched", "averageViewPercentage"),
+                "countries": watch.report(svc, ("views", "estimatedMinutesWatched", "averageViewPercentage"),
                                           "country", video_id, sort="-views")[:10]}
         return self._cached(video_id, read)
+
+    # ---------------------------------------------------------------- diagnosis
+    def reports(self) -> dict:
+        """Verdict of every video and lessons for the next one, from what is already stored."""
+        snapshot = watch.load_snapshot()
+        videos = diagnose.build_reports(self.state(), collect.load_history(), collect.local_videos(),
+                                        snapshot, diagnose.load_studio(), collect.ROOT)
+        brief = diagnose.lessons(videos, datetime.now(timezone.utc))
+        return {"videos": videos, "brief": brief, "markdown": diagnose.markdown(brief),
+                "watched_at": snapshot.get("fetched_at"),
+                "rules": {"minViews": diagnose.MIN_VIEWS, "peerViews": diagnose.PEER_VIEWS,
+                          "minPeers": diagnose.MIN_PEERS}}
+
+    def save_figures(self, platform: str, video_id: str, changes: dict) -> dict:
+        """Figures copied from TikTok Studio or YouTube Studio; an empty value removes one.
+
+        Each figure keeps the date and the views of the day it was typed: a number of favourites is
+        compared with those views, not with later ones.
+        """
+        video = next((v for v in self.state().get("videos", [])
+                      if v["platform"] == platform and v["id"] == video_id), None)
+        if not video:
+            raise PublishError("Video not found in the last collection.")
+        unknown = set(changes) - set(diagnose.STUDIO_FIELDS[platform])
+        if unknown or not changes:
+            raise PublishError(f"Unknown figure: {', '.join(sorted(unknown)) or 'nothing to save'}.")
+        values = {field: studio_value(field, raw) for field, raw in changes.items()}
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._figures_lock:
+            figures = diagnose.load_studio()
+            key = f"{platform}:{video_id}"
+            entry = figures.get(key, {})
+            changed = []
+            for field, value in values.items():
+                if value is None:
+                    if entry.pop(field, None) is not None:
+                        changed.append(field)
+                elif (entry.get(field) or {}).get("value") != value:
+                    entry[field] = {"value": value, "views": video.get("views"), "at": now}
+                    changed.append(field)
+            if changed:
+                figures[key] = entry
+                if not entry:
+                    del figures[key]
+                collect.STATS.mkdir(exist_ok=True)
+                tmp = collect.STATS / "studio.json.tmp"
+                tmp.write_text(json.dumps(figures, indent=1), encoding="utf-8")
+                os.replace(tmp, collect.STATS / "studio.json")
+        return {"changed": sorted(changed)}
 
     def audience(self) -> dict:
         """Who watches and subscribes to the channel (YouTube gives no figure about TikTok)."""
         def read(svc):
             def report(metrics: str, dimensions: str, **extra) -> list[dict]:
                 return report_rows(svc.reports().query(
-                    ids="channel==MINE", startDate=ANALYTICS_START, endDate=date.today().isoformat(),
+                    ids="channel==MINE", startDate=watch.START, endDate=date.today().isoformat(),
                     metrics=metrics, dimensions=dimensions, **extra).execute())
 
             def optional(what: str, get):
@@ -647,9 +749,7 @@ class Studio:
 
     def project(self, folder: str) -> dict:
         path, meta, published = self._project(folder)
-        text, dropped = limit_hashtags(caption_for(meta, "tiktok"))
-        return {"tiktok_text": text, "tiktok_dropped": dropped,
-                "youtube_tags": (meta.get("youtube") or {}).get("tags") or meta.get("tags", []),
+        return {"platforms": platform_texts(meta, published),
                 "json": path.read_text(encoding="utf-8-sig"), "version": file_version(path),
                 "published_json": published, "folder": folder, "title": meta.get("title", ""), "description": meta.get("description", ""),
                 "caption": meta.get("caption", ""), "hashtags": meta.get("hashtags", []),

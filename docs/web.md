@@ -18,12 +18,14 @@ Home network ─► local DNS ─────► Traefik ── private ranges �
 | Visibility of each video | Public, Unlisted, Private, Scheduled | Public, Draft sent, Only me… |
 | Subscribers or followers, with the 24-hour change | yes | yes |
 | Counters, 24-hour change, trend | yes | yes (public videos) |
+| Performance: hook, retention, spread, verdict and advice ([statistics.md](statistics.md)) | yes | spread from the API; hook and retention typed from TikTok Studio |
 | Watch statistics: average percentage watched, still there at the end, retention curve, sources, countries | yes (YouTube Analytics) | **no**: not in the API used (TikTok Studio) |
+| Lessons for the next video (**Next video** tab) | yes | yes |
 | List comments | yes, read live | **no**: the public API only gives their number |
 | Reply, edit or delete your own replies | yes | no |
 | Change title, description, visibility of a published video | yes | no |
 | Edit a video not yet published (time, texts, planned visibility) | `publish.json` on the server | `publish.json` on the server |
-| Copy title, description, caption, hashtags, tags | yes | yes (caption ready to paste) |
+| Copy title, description, caption, hashtags, tags ("Video info", one tab per platform) | yes | yes (caption ready to paste) |
 | Copy the link of a video, to share it (click on the platform name) | yes | yes, without TikTok's tracking parameters |
 | Play a video (click on its picture or title) | YouTube player (public or unlisted), shown first | TikTok player (public) |
 | View, copy, download or edit `publish.json`; view `published.json` | yes | yes |
@@ -40,13 +42,22 @@ Some counters show more when the mouse is over them (tap them on a phone):
 
 The YouTube details come from YouTube Analytics, a few days behind, and are read once an hour at most.
 
-Each published video has its own details: move the mouse over **YouTube** or **TikTok** (a click still
-copies the link), or use the **i** button next to its counters (the way on a phone).
+## Performance of a video
 
-| Platform | Details of a video |
+Move the mouse over **YouTube** or **TikTok** (a click still copies the link), or use the **i** button
+next to the counters (the way on a phone): a summary shows the verdict and the three pillars. **Full
+stats**, or the **Stats** button of the line, opens the window of the video:
+
+| Part | Content |
 |---|---|
-| YouTube | counters, engagement rate, watch statistics, age and gender of the viewers, countries, sources, retention curve |
-| TikTok | length, counters, engagement rate, views over time (the API gives nothing about watching) |
+| Verdict | what works, what does not, what to change next time |
+| Pillars | hook, retention and spread (spread first on TikTok), each with its figure, its mark against your median and its secondary figures |
+| Studio figures (TikTok) | form for the figures TikTok's API does not give; empty a field to remove it. Nothing is typed for YouTube |
+| Audience retention (YouTube) | curve in seconds, 3-second mark, biggest drop and the segment of the edit; touch or hover to read it |
+| Reach | views at 24 h, views per hour over the last 24 h (videos under 3 days old), views over time; YouTube: sources |
+| Audience (YouTube) | countries, ages and genders |
+
+The rules behind the verdicts are in [statistics.md](statistics.md#what-performs-the-three-pillars).
 
 ## Playing, filtering, sorting
 
@@ -68,7 +79,7 @@ Formats a browser cannot decode (some `.mov` or `.mkv`) do not play.
 | Status | All, Upcoming (planned, scheduled, not published), TikTok draft to post, Public, Private or unlisted |
 | Platform | All, YouTube, TikTok: only those lines are shown, and the sort uses their figures |
 | To answer only | videos with comments waiting for a reply |
-| Sort | Newest, 24 h progression, Views, Engagement rate ((likes + comments + shares) / views), Watched on average (YouTube), Comments to answer |
+| Sort | Newest, 24 h progression, Views, Engagement rate ((likes + comments + shares) / views; YouTube once Analytics gives its shares), Watched on average (YouTube), Comments to answer |
 
 On a phone (up to 640 px wide), the counters take two lines, the filters are behind the **Filters**
 button, the video cards are shorter and every window fills the screen. A page left open reloads on its

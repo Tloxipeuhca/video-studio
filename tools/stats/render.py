@@ -44,6 +44,33 @@ def delta_24h(points: list[tuple[datetime, dict]], field: str):
     return last[field] - base[field]
 
 
+def hourly_views(points: list[tuple[datetime, dict]], hours: int = 24, max_gap: float = 2.0) -> list[int | None]:
+    """Views gained in each of the last `hours` hours, oldest first, counted back from the latest sample.
+
+    The count at each hour mark is read between its two nearest samples; an hour that falls in a gap of more
+    than `max_gap` hours between samples (the 6-hour rhythm) is None, because it cannot be told apart.
+    """
+    pts = [(ts, h["views"]) for ts, h in points if h.get("views") is not None]
+    if len(pts) < 2:
+        return []
+    end = pts[-1][0]
+
+    def at(moment):
+        if moment < pts[0][0]:
+            return None
+        for (t0, v0), (t1, v1) in zip(pts, pts[1:]):
+            if moment == t1:  # an exact sample is always known
+                return v1
+            if t0 <= moment <= t1:
+                if (t1 - t0) > timedelta(hours=max_gap):
+                    return None
+                return v0 + (v1 - v0) * ((moment - t0) / (t1 - t0) if t1 > t0 else 0)
+        return pts[-1][1] if moment >= pts[-1][0] else None
+
+    marks = [at(end - timedelta(hours=k)) for k in range(hours, -1, -1)]
+    return [None if a is None or b is None else round(b - a) for a, b in zip(marks, marks[1:])]
+
+
 def sparkline(points: list[tuple[datetime, dict]], w: int = 120, h: int = 28) -> str:
     vals = [p[1]["views"] for p in points[-40:]]
     if len(vals) < 2:

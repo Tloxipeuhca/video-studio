@@ -18,6 +18,10 @@ a { color:var(--accent) }
 button { font:inherit; font-size:13px; color:var(--fg); background:var(--card); border:1px solid var(--line); border-radius:7px; padding:5px 11px; cursor:pointer }
 button:hover { border-color:var(--muted) }
 button:disabled { opacity:.5; cursor:wait }
+button.busy { opacity:.85; cursor:wait }
+button.busy::before { content:""; display:inline-block; width:.9em; height:.9em; margin-right:.5em; vertical-align:-.12em;
+  border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:spin .7s linear infinite }
+@keyframes spin { to { transform:rotate(360deg) } }
 button.primary { background:var(--accent); border-color:var(--accent); color:var(--bg); font-weight:600 }
 button.danger { color:var(--bad) }
 :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
@@ -149,16 +153,33 @@ form > button { justify-self:start }
 .copyfield .chead { margin-bottom:4px }
 .copyfield .chead button { margin-left:auto }
 .copyfield textarea { width:100%; field-sizing:content; max-height:40vh }
+/* video info: one platform at a time, each tab says how it compares with YouTube */
+.infotabs { display:flex; gap:4px; border-bottom:1px solid var(--line) }
+.infotabs button { display:flex; flex-direction:column; align-items:flex-start; flex:0 1 190px; min-width:0; text-align:left; padding:6px 14px; background:none; border:0; border-bottom:3px solid transparent; border-radius:8px 8px 0 0 }
+.infotabs button:hover { background:var(--card) }
+.infotabs button[aria-selected=true] { background:var(--card); border-bottom-color:currentColor }
+.infotabs .youtube { color:var(--yt) } .infotabs .tiktok { color:var(--tt) } .infotabs .instagram { color:var(--ig) }
+.infotabs strong { font-size:14px }
+.infotabs small { font-size:12px; font-weight:600; color:var(--muted) }
+.infotabs small.same { color:var(--ok) } .infotabs small.differs { color:var(--warn) }
+.infofield { margin-top:14px }
+.infohead { display:flex; gap:6px 10px; align-items:center; justify-content:space-between; flex-wrap:wrap; margin-bottom:4px }
+.infotext { min-height:36px; max-height:40vh; overflow:auto; padding:7px 10px; background:var(--card); border:1px solid var(--line); border-radius:7px; white-space:pre-wrap; overflow-wrap:anywhere }
+.infotext mark { color:inherit; background:color-mix(in srgb, var(--warn) 28%, transparent); box-shadow:inset 0 -2px 0 var(--warn); border-radius:3px }
+[role=tabpanel] > div > .muted { margin-top:6px }
+.infodiff { display:flex; gap:8px; align-items:center; min-height:40px; margin-top:8px; font-size:14px; cursor:pointer }
+#dbody > .infofoot { margin:16px 0 0; padding-top:12px; border-top:1px solid var(--line) }
 textarea.code { flex-basis:100%; font:13px/1.45 ui-monospace,Consolas,monospace; white-space:pre }
 #dbody h3 { margin:20px 0 8px }
-#dbody .tiles { margin-top:0; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)) }
-#dbody .value { font-size:22px }
-.chart { width:100%; height:auto; color:var(--accent) }
+.chart { display:block; width:100%; height:auto; color:var(--s1); touch-action:pan-y }
 .chart text { fill:var(--muted); font-size:11px }
 .chart .grid { stroke:var(--line) }
-.chart .line { fill:none; stroke:currentColor; stroke-width:2 }
-.chart .dot { fill:transparent }
-.chart .dot:hover { fill:currentColor }
+.chart .full { stroke:var(--muted); stroke-dasharray:5 4 }
+.chart .hookline { stroke:var(--fg); stroke-dasharray:3 3 }
+.chart .drop { fill:color-mix(in srgb, var(--bad) 14%, transparent) }
+.chart .hbar { fill:currentColor }
+.chart .line { fill:none; stroke:currentColor; stroke-width:2.5; stroke-linejoin:round }
+.chart .cursor { fill:currentColor }
 table { width:100%; border-collapse:collapse; font-size:14px }
 th, td { text-align:left; padding:5px 8px; border-bottom:1px solid var(--line) }
 th { font-size:12px; color:var(--muted) }
@@ -169,6 +190,64 @@ footer { margin-top:28px; padding-top:12px; border-top:1px solid var(--line); te
   .row > .stats, .row > .actions { grid-column:1 / -1; justify-content:flex-start }
   .replies { margin-left:10px }
 }
+
+/* Performance window of a video, hover summary, "Next video" tab */
+dialog.perfbox { width:min(880px,calc(100vw - 20px)) }
+#dbody > .perfhead, .perfhead { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px }
+.perfhead .tab.youtube { border:2px solid var(--yt); color:var(--yt) }
+.perfhead .tab.tiktok { border:2px solid var(--tt); color:var(--tt) }
+.bigviews { font-size:21px; font-weight:650; font-variant-numeric:tabular-nums }
+.verdict, .pillar, .panel, .fold, .priority, form.studio { background:var(--card); border:1px solid var(--line); border-radius:10px }
+.verdict { padding:12px 14px; margin-bottom:10px }
+#dbody .verdict h3 { margin:0 0 3px; font-size:18px }
+.verdict p, .priority p { margin:0; font-size:14px }
+.pillars { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-bottom:10px }
+.pillar { display:flex; flex-direction:column; gap:8px; padding:12px; font-size:13.5px }
+.phead { display:flex; justify-content:space-between; align-items:center; gap:8px }
+.pillar h3, #dbody .pillar h3, .panel h3, #dbody .panel h3 { margin:0; font-size:12px; letter-spacing:.07em; text-transform:uppercase }
+.pvalue { font-size:36px; font-weight:700; line-height:1.05; font-variant-numeric:tabular-nums }
+.pvalue.muted { font-size:36px }
+.lvalue { font-size:24px; font-weight:700 }
+.grade { font-size:12px; font-weight:700; border:1px solid currentColor; border-radius:99px; padding:1px 9px; white-space:nowrap }
+.grade.good, .mark-good { color:var(--ok) } .grade.average, .mark-average { color:var(--warn) }
+.grade.weak, .mark-weak { color:var(--bad) } .grade.none { color:var(--muted) }
+.meter { position:relative; height:10px; border-radius:5px; background:var(--track) }
+.meter .fill { border-radius:5px }
+.meter .mark { position:absolute; top:-3px; width:3px; height:16px; background:var(--fg) }
+.fill.good { background:var(--ok) } .fill.average { background:var(--warn) } .fill.weak { background:var(--bad) } .fill.none { background:var(--muted) }
+.plines { display:flex; flex-direction:column; gap:4px; margin-top:auto; padding-top:8px; border-top:1px solid var(--line) }
+.plines:empty { display:none }
+.pline { display:flex; justify-content:space-between; gap:8px }
+.pline > span:last-child { white-space:nowrap }
+.studiobutton { width:100%; margin-bottom:10px }
+form.studio { padding:14px; margin-bottom:10px; border:2px solid var(--accent) }
+#dbody form.studio h3 { margin:0; font-size:14px }
+form.studio p { margin:0 }
+form.studio .actions { justify-content:flex-start }
+.fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px }
+.fields input { width:100% }
+.panel { padding:12px; margin-bottom:10px }
+.panel.scroll { overflow-x:auto }
+.dropnote { margin:6px 0; font-size:13px; font-weight:700; color:var(--bad) }
+.readout { margin-top:4px }
+.fold { margin-bottom:10px }
+.fold summary { padding:11px 14px; cursor:pointer }
+.foldbody { padding:0 14px 14px }
+#dbody .fold h4 { margin:8px 0; font-size:12px; color:var(--muted) }
+.foldbody .spark { display:block; width:100%; height:56px; color:var(--s1) }
+.columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 24px }
+.summaryline { display:grid; grid-template-columns:minmax(0,1fr) auto 86px; gap:10px; align-items:center; margin:6px 0 }
+.summaryline > :last-child { justify-self:start }
+.summaryvalue { font-size:19px; text-align:right }
+.fullstats { width:100%; margin-top:8px; min-height:40px }
+.nexthead { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:12px }
+.lessons { margin-bottom:24px }
+.lessons > h3 { margin:0 0 8px }
+.priority { padding:14px 16px; margin-bottom:10px; border:2px solid var(--accent) }
+.priority .label { color:var(--accent); font-size:12px; font-weight:700; letter-spacing:.07em; text-transform:uppercase }
+.priority h3 { margin:4px 0 2px; font-size:18px }
+.lessons table { min-width:680px; font-size:13px }
+.lessons td { vertical-align:top }
 
 /* Phones: compact header and counters, filters behind a button, short cards, full-screen dialogs */
 @media (max-width:640px) {
@@ -253,11 +332,14 @@ footer { margin-top:28px; padding-top:12px; border-top:1px solid var(--line); te
   .copyfield .chead { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 8px }
   .copyfield .chead button { grid-column:2; grid-row:1; margin:0 }
   .copyfield .chead .muted { grid-column:1 / -1 }
+  .infotabs button { flex:1 1 0; padding:6px 8px }
+  .infohead .actions { width:100% }
+  .infohead .actions button { min-height:40px }
   .replies { margin-left:10px }
   .replybox textarea { flex-basis:100% }
   .replybox button, form > button { width:100% }
-  #dbody .tiles { grid-template-columns:1fr 1fr }
-  #dbody .tiles .tile { grid-column:auto }
+  .pillars, .columns { grid-template-columns:minmax(0,1fr) }
+  .pvalue, .pvalue.muted { font-size:30px }
   th, td { padding:5px 4px }
   footer { font-size:11px }
 }

@@ -19,6 +19,7 @@
   <nav>
     <button type="button" id="tab-videos" class="tab active">Videos</button>
     <button type="button" id="tab-pending" class="tab">To answer <span id="pending-count" class="count">0</span></button>
+    <button type="button" id="tab-next" class="tab">Next video</button>
   </nav>
   <section id="videos">
     <div id="filters" class="filters">
@@ -61,6 +62,7 @@
     <div id="list"></div>
   </section>
   <section id="pending" hidden></section>
+  <section id="next" hidden></section>
   <footer id="version" class="muted"></footer>
 </main>
 <dialog id="dialog">
@@ -71,6 +73,7 @@
   <div id="dbody"></div>
 </dialog>
 <div id="toast" role="status" hidden></div>
+<script src="/performance.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

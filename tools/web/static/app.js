@@ -17,7 +17,7 @@ function el(tag, attrs = {}, ...children) {
     else if (key === "value") node.value = value;
     else node.setAttribute(key, value === true ? "" : value);
   }
-  node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  node.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
   return node;
 }
 
@@ -72,13 +72,13 @@ async function api(path, body) {
 }
 
 async function guard(button, action) {
-  if (button) button.disabled = true;
+  if (button) { button.disabled = true; button.classList.add("busy"); }
   try {
     await action();
   } catch (e) {
     toast(e.message, true);
   } finally {
-    if (button) button.disabled = false;
+    if (button) { button.disabled = false; button.classList.remove("busy"); }
   }
 }
 
@@ -287,73 +287,6 @@ function followerDetails(a) {
   ];
 }
 
-// ------------------------------------------------------- details of one video
-const videoStats = new Map(); // YouTube watch statistics per video, read when first asked for
-
-function engagement(p) {
-  return p.views ? `${(((p.likes || 0) + (p.comments || 0) + (p.shares || 0)) / p.views * 100).toFixed(1)} %` : "—";
-}
-
-function pace(p) {
-  const hours = p.published ? Math.max((Date.now() - new Date(p.published).getTime()) / 3600000, 1) : null;
-  if (!hours) return null;
-  return hours < 48 ? ["Views per hour so far", num(Math.round(p.views / hours))]
-    : ["Views per day so far", num(Math.round(p.views / (hours / 24)))];
-}
-
-function figures(p) {
-  return [
-    keys([["Views", num(p.views), p.delta24 ? `${p.delta24 > 0 ? "+" : ""}${num(p.delta24)} in 24 h` : null],
-      ["Likes", num(p.likes)], ["Engagement", engagement(p)]]),
-    table(["", ""], [
-      ["Comments", num(p.comments)],
-      p.shares === null || p.shares === undefined ? null : ["Shares", num(p.shares)],
-      p.duration ? ["Length", duration(p.duration)] : null,
-      pace(p),
-    ].filter(Boolean)),
-  ];
-}
-
-function watchDetails(p) {
-  let known = videoStats.get(p.id);
-  if (!known || Date.now() - known.at > (known.result?.available === false ? 60000 : 600000)) {
-    known = { at: Date.now(), result: known?.result };
-    videoStats.set(p.id, known);
-    const store = (result) => { videoStats.set(p.id, { at: Date.now(), result }); if (tip) fillTip(); };
-    api(`/api/youtube/videos/${encodeURIComponent(p.id)}/analytics`).then(store)
-      .catch((e) => store({ available: false, reason: e.message }));
-  }
-  const s = known.result;
-  if (!s) return nothing("Loading…");
-  if (!s.available) return nothing(s.reason);
-  const m = s.summary;
-  if (!m) return nothing("No watch statistics for this video yet: YouTube Analytics is a few days behind.");
-  return [
-    keys([["Watched on average", percent(m.averageViewPercentage / 100), duration(m.averageViewDuration)],
-      ["Still there at the end", percent(s.endRatio)], ["Watch time", duration(m.estimatedMinutesWatched * 60)]]),
-    table(["", ""], [["Engaged views", num(m.engagedViews)], ["Subscribers gained", num(m.subscribersGained)],
-      ["Shares", num(m.shares)]]),
-    heading("Age and gender of viewers"), ageBars(s.viewers),
-    s.countries.length ? [heading("Countries, in views"), countryBars(s.countries.slice(0, 5))] : null,
-    s.sources.length ? [heading("Where views come from"), bars(s.sources.slice(0, 3)
-      .map((r) => [SOURCES[r.insightTrafficSourceType] || r.insightTrafficSourceType, r.views, num(r.views)]))] : null,
-    s.retention.length ? [heading("Audience retention"), retentionChart(s.retention, 360, 150)] : null,
-  ];
-}
-
-function videoDetails(video, p) {
-  return [
-    tipHead(video.title, `${NAMES[p.platform]} · published ${when(p.published) || "—"}`, p.platform),
-    figures(p),
-    p.platform === "youtube" ? [heading("Watching"), watchDetails(p)] : [
-      p.trend?.length > 1 ? [heading("Views over time"), sparkline(p.trend)] : null,
-      nothing("TikTok's API gives no watch time, completion rate, sources, countries, ages or genders: see TikTok Studio in the app."),
-    ],
-  ];
-}
-
-const hasDetails = (p) => Boolean(p.id) && (p.platform === "youtube" || p.platform === "tiktok");
-
 function copyIcon() {
   const svg = svgNode("svg", { viewBox: "0 0 16 16", width: 13, height: 13, class: "copyicon", "aria-hidden": "true" });
   svg.append(svgNode("rect", { x: 5.5, y: 5.5, width: 8, height: 8, rx: 1.5 }),
@@ -390,21 +323,21 @@ function platformRow(video, p) {
     watchSummary(p));
 
   const actions = el("div", { class: "actions" });
+  const statsButton = () => el("button", { type: "button", onclick: () => showPerformance(video, p) }, "Stats");
   if (p.platform === "youtube" && p.id) {
     actions.append(
       el("button", { type: "button", onclick: () => showComments(p.id, p.title || video.title) },
         `Comments (${num(p.comments)})`,
         p.pending ? el("span", { class: "count" }, `${p.pending} to answer`) : null),
-      el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => showStats(p.id, p.title || video.title)) }, "Stats"),
+      statsButton(),
       el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => editVideo(p.id)) }, "Edit"));
   } else if (p.platform === "tiktok" && p.id) {
     actions.append(el("button", { type: "button", class: p.comments ? null : "wide", onclick: () => tiktokComments(p) },
-      `Comments (${num(p.comments)})`));
+      `Comments (${num(p.comments)})`), statsButton());
   }
   actions.append(link(p.url, "Open") || "");
 
-  const commands = p.platform === "youtube" && p.id || p.platform === "tiktok" && p.comments;
-  return el("div", { class: commands ? "row" : "row light" },
+  return el("div", { class: hasDetails(p) ? "row" : "row light" },
     platformName(video, p),
     el("div", { class: "vis" }, el("span", { class: `badge ${p.state}` }, p.label),
       p.detail ? el("span", { class: "muted" }, p.detail) : null),
@@ -559,14 +492,21 @@ const total = (rows, pick) => {
   const values = rows.map(pick).filter((v) => v !== null && v !== undefined);
   return values.length ? values.reduce((a, b) => a + b, 0) : null;
 };
+// likes, comments and shares per view, from the same figures on both platforms (YouTube shares come
+// from YouTube Analytics): null until all three are known
+function engagementOf(r) {
+  const m = reportOf(r.platform, r.id)?.metrics;
+  return m?.likes && m?.comments && m?.shares ? (m.likes.value + m.comments.value + m.shares.value) / 1000 : null;
+}
+
 // value of a video for each sort, over the platforms shown; null goes to the end of the list
 const SORTS = {
   delta: { value: (rows) => total(rows, (r) => r.delta24), text: (v) => `${v > 0 ? "+" : ""}${num(v)} views in 24 h` },
   views: { value: (rows) => total(rows, (r) => r.views), text: (v) => `${num(v)} views` },
   engagement: {
-    value: (rows) => {
-      const seen = rows.filter((r) => r.views > 0);
-      return seen.length ? total(seen, (r) => (r.likes || 0) + (r.comments || 0) + (r.shares || 0)) / total(seen, (r) => r.views) : null;
+    value: (rows) => { // mean of the platforms, weighted by their views
+      const seen = rows.filter((r) => r.views > 0 && engagementOf(r) !== null);
+      return seen.length ? total(seen, (r) => engagementOf(r) * r.views) / total(seen, (r) => r.views) : null;
     },
     text: (v) => `engagement ${(v * 100).toFixed(1)} %`,
   },
@@ -781,7 +721,8 @@ async function reloadComments() {
 
 function openDialog(title, ...content) {
   playing = null; // back to the normal size
-  $("dialog").classList.remove("playerbox");
+  perf = null;
+  $("dialog").classList.remove("playerbox", "perfbox");
   $("dialog").style.width = "";
   $("dtitle").textContent = title;
   $("dbody").replaceChildren(...content.filter(Boolean));
@@ -909,31 +850,6 @@ function svgNode(name, attrs, text) {
   return node;
 }
 
-function retentionChart(rows, w = 640, h = 220) {
-  const left = 46, bottom = 22, top = 8;
-  const max = Math.max(1, ...rows.map((r) => r.audienceWatchRatio));
-  const x = (r) => left + r * (w - left - 8);
-  const y = (v) => top + (1 - v / max) * (h - top - bottom);
-  const svg = svgNode("svg", { viewBox: `0 0 ${w} ${h}`, class: "chart", role: "img", "aria-label": "audience retention" });
-  for (const v of [0, max / 2, max]) {
-    svg.append(svgNode("line", { x1: left, x2: w - 8, y1: y(v), y2: y(v), class: "grid" }),
-      svgNode("text", { x: left - 6, y: y(v) + 4, "text-anchor": "end" }, percent(v)));
-  }
-  for (const [r, label, anchor] of [[0, "start", "start"], [0.5, "middle", "middle"], [1, "end of video", "end"]]) {
-    svg.append(svgNode("text", { x: x(r), y: h - 6, "text-anchor": anchor }, label));
-  }
-  svg.append(svgNode("polyline", {
-    class: "line",
-    points: rows.map((r) => `${x(r.elapsedVideoTimeRatio).toFixed(1)},${y(r.audienceWatchRatio).toFixed(1)}`).join(" "),
-  }));
-  for (const r of rows) {
-    const dot = svgNode("circle", { cx: x(r.elapsedVideoTimeRatio), cy: y(r.audienceWatchRatio), r: 4, class: "dot" });
-    dot.append(svgNode("title", {}, `At ${percent(r.elapsedVideoTimeRatio)} of the video: ${percent(r.audienceWatchRatio)}`));
-    svg.append(dot);
-  }
-  return svg;
-}
-
 function table(headers, rows) {
   return el("table", {}, el("thead", {}, el("tr", {}, headers.map((t, i) => el("th", { class: i ? "num" : "" }, t)))),
     el("tbody", {}, rows.map((cells) => el("tr", {}, cells.map((c, i) => el("td", { class: i ? "num" : "" }, c))))));
@@ -945,41 +861,6 @@ const SOURCES = {
   PLAYLIST: "Playlists", YT_OTHER_PAGE: "Other YouTube pages", NOTIFICATION: "Notifications", HASHTAGS: "Hashtag pages",
 };
 
-async function showStats(videoId, title) {
-  openComments = null;
-  const loading = el("p", { class: "muted" }, "Loading…");
-  openDialog(`Watch statistics — ${title}`, loading);
-  const s = await api(`/api/youtube/videos/${encodeURIComponent(videoId)}/analytics`);
-  if (!loading.isConnected || !$("dialog").open) return; // closed or showing something else by now
-  const about = el("p", { class: "muted" },
-    "YouTube Analytics, usually a few days behind the live counters. TikTok does not give these figures through the API used here: see TikTok Studio.");
-  if (!s.available) {
-    $("dbody").replaceChildren(el("div", { class: "warn" }, s.reason), about);
-    return;
-  }
-  const m = s.summary || {};
-  const content = [el("div", { class: "tiles" },
-    tile("Watched on average", percent(m.averageViewPercentage === undefined ? null : m.averageViewPercentage / 100), duration(m.averageViewDuration)),
-    tile("Still there at the end", percent(s.endRatio), "above 100 %: the end is replayed"),
-    tile("Watch time", duration(m.estimatedMinutesWatched === undefined ? null : m.estimatedMinutesWatched * 60), `${num(m.views)} views`),
-    tile("Engaged views", num(m.engagedViews), "past the first frame"),
-    tile("Subscribers gained", num(m.subscribersGained), "from the watch page"),
-    tile("Shares", num(m.shares), `${num(m.likes)} likes`))];
-  content.push(el("h3", {}, "Audience retention"), s.retention.length ? retentionChart(s.retention)
-    : el("p", { class: "muted" }, "No retention curve yet: YouTube needs more views or more time."));
-  content.push(el("h3", {}, "Age and gender of viewers"), ageBars(s.viewers));
-  if (s.sources.length) {
-    content.push(el("h3", {}, "Where views come from"), table(["Source", "Views", "Watch time"],
-      s.sources.map((r) => [SOURCES[r.insightTrafficSourceType] || r.insightTrafficSourceType, num(r.views), duration(r.estimatedMinutesWatched * 60)])));
-  }
-  if (s.countries.length) {
-    const names = new Intl.DisplayNames(["en"], { type: "region" });
-    content.push(el("h3", {}, "Countries"), table(["Country", "Views", "Watched on average"],
-      s.countries.map((r) => [/^[A-Z]{2}$/.test(r.country) ? names.of(r.country) : r.country, num(r.views), percent(r.averageViewPercentage / 100)])));
-  }
-  $("dbody").replaceChildren(...content, about);
-}
-
 // ------------------------------------------------------------------ video info
 function copyField(label, text, rows, hint) {
   const area = el("textarea", { rows, readonly: true, "aria-label": label });
@@ -990,20 +871,90 @@ function copyField(label, text, rows, hint) {
     area);
 }
 
+// One platform at a time, YouTube first; the name of the other tabs says how they compare with it.
+function comparison(p) {
+  if (!p.differs) return ["", "Reference"];
+  const { text, hashtags } = p.differs;
+  if (text && hashtags) return ["differs", "≠ Text and hashtags"];
+  if (text) return ["differs", "≠ Text differs"];
+  if (hashtags) return ["differs", "≠ Hashtags differ"];
+  return ["same", "= Same as YouTube"];
+}
+
+// words, punctuation marks and the spaces between them
+const tokens = (text) => text.match(/\s+|[.,!?:;]|[^\s.,!?:;]+/g) || [];
+
+// the text of a platform, with what YouTube does not have marked; also what only YouTube has
+function compareTexts(p, youtube) {
+  const own = tokens(p.text), reference = tokens(youtube.text);
+  const count = (list) => list.reduce((map, t) => map.set(t, (map.get(t) || 0) + 1), new Map());
+  const mine = count(own), theirs = count(reference);
+  const lower = (list) => new Set(list.map((t) => t.toLowerCase()));
+  const myTags = lower(p.hashtags), theirTags = lower(youtube.hashtags);
+  const isNew = (t) => (p.hashtags.includes(t) ? !theirTags.has(t.toLowerCase()) : mine.get(t) > (theirs.get(t) || 0));
+  const words = [...theirs.keys()].filter((t) => t.trim() && !youtube.hashtags.includes(t) && theirs.get(t) > (mine.get(t) || 0));
+  return {
+    marked: own.map((t) => (t.trim() && isNew(t) ? el("mark", {}, t) : t)),
+    missing: [...words, ...youtube.hashtags.filter((t) => !myTags.has(t.toLowerCase()))],
+  };
+}
+
+function infoField(label, text, buttons, content = text) {
+  return el("div", { class: "infofield" },
+    el("div", { class: "infohead" }, el("strong", {}, label),
+      el("span", { class: "actions" }, buttons.map(([name, value, what]) => el("button",
+        { type: "button", disabled: !value, onclick: (e) => guard(e.currentTarget, () => copy(value, what)) }, name)))),
+    el("div", { class: "infotext" }, content));
+}
+
+function platformInfo(p, youtube) {
+  if (p === youtube) {
+    return [
+      infoField("Title", p.title, [["Copy", p.title, "Title"]]),
+      infoField("Description", p.text, [["Copy", p.text, "Description"]]),
+      infoField("Tags", p.tags.join(", "), [["Copy", p.tags.join(", "), "Tags"]]),
+    ];
+  }
+  const name = NAMES[p.platform];
+  const box = el("div", {});
+  const draw = (highlight) => {
+    const result = highlight ? compareTexts(p, youtube) : null;
+    box.replaceChildren(...[
+      infoField("Caption", p.text, [["Copy", p.text, `${name} caption`], ["Text only", p.body, "Text"],
+        ["Hashtags only", p.hashtags.join(" "), "Hashtags"]], result ? result.marked : p.text),
+      p.dropped.length ? el("div", { class: "muted" }, `${p.dropped.join(" ")} left out: 5 hashtags at most.`) : null,
+      result?.missing.length ? el("div", { class: "muted" }, `On YouTube but not here: ${result.missing.join("   ")}`) : null,
+    ].filter(Boolean));
+  };
+  draw(false);
+  const toggle = p.differs.text || p.differs.hashtags
+    ? el("label", { class: "infodiff" },
+      el("input", { type: "checkbox", onchange: (e) => draw(e.target.checked) }),
+      el("span", {}, "Show what differs from YouTube"))
+    : null;
+  return [box, toggle].filter(Boolean);
+}
+
 async function showInfo(folder) {
   const p = await api(`/api/projects/${encodeURIComponent(folder)}`);
   openComments = null;
+  const panel = el("div", { role: "tabpanel" });
+  const tabs = p.platforms.map((platform) => {
+    const [state, label] = comparison(platform);
+    return el("button", { type: "button", role: "tab", class: platform.platform, onclick: () => select(platform) },
+      el("strong", {}, NAMES[platform.platform]), el("small", { class: state }, label));
+  });
+  const select = (platform) => {
+    p.platforms.forEach((other, i) => tabs[i].setAttribute("aria-selected", String(other === platform)));
+    panel.replaceChildren(...platformInfo(platform, p.platforms[0]));
+  };
+  select(p.platforms[0]);
   openDialog(`Video info — ${folder}`,
-    el("div", { class: "actions" },
+    el("div", { class: "infotabs", role: "tablist", "aria-label": "Platforms" }, tabs),
+    panel,
+    el("div", { class: "actions infofoot" },
       el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => editProject(folder)) }, "Edit fields"),
-      el("button", { type: "button", onclick: () => editJson(p) }, "View or edit the JSON")),
-    copyField("TikTok caption", p.tiktok_text, 4,
-      p.tiktok_dropped.length ? `ready to paste; left out (5 hashtags at most): ${p.tiktok_dropped.join(" ")}` : "ready to paste, with hashtags"),
-    copyField("Title", p.title, 1),
-    copyField("Description (YouTube)", p.description, 5),
-    copyField("Caption without hashtags", p.caption, 2),
-    copyField("Hashtags", p.hashtags.join(" "), 2),
-    copyField("Tags (YouTube)", p.youtube_tags.join(", "), 2));
+      el("button", { type: "button", onclick: () => editJson(p) }, "View or edit the JSON")));
 }
 
 function download(name, text) {
@@ -1068,13 +1019,14 @@ async function showVersion() {
 
 // ----------------------------------------------------------------------- start
 function showTab(name) {
-  for (const tab of ["videos", "pending"]) {
+  for (const tab of ["videos", "pending", "next"]) {
     $(tab).hidden = tab !== name;
     $(`tab-${tab}`).classList.toggle("active", tab === name);
   }
 }
 $("tab-videos").addEventListener("click", () => showTab("videos"));
 $("tab-pending").addEventListener("click", () => { showTab("pending"); guard(null, () => load("auto")); });
+$("tab-next").addEventListener("click", () => { showTab("next"); renderNext(); guard(null, loadReports); });
 $("refresh").addEventListener("click", (e) => guard(e.currentTarget, async () => {
   await load("force");
   toast("Counters refreshed.");
@@ -1084,6 +1036,7 @@ $("dialog").addEventListener("close", () => {
   if ($("dialog").open) return; // reopened meanwhile
   openComments = null;
   playing = null;
+  perf = null;
   $("dbody").replaceChildren(); // stops a video being played
 });
 
@@ -1119,12 +1072,14 @@ document.addEventListener("visibilitychange", () => { // back on the tab: new pa
 $("reload").addEventListener("click", () => window.location.reload());
 setInterval(() => {
   if (!document.hidden) showVersion().catch(() => {});
-  if (!document.hidden && !$("dialog").open) load("auto").then(loadWatch).catch(() => {});
+  if (!document.hidden && !$("dialog").open) load("auto").then(loadWatch).then(loadReports).catch(() => {});
 }, 300000);
 
 guard(null, showVersion);
 guard(null, async () => {
   await load("cached"); // immediate display of the last known values…
+  loadReports().catch(() => {}); // …with the verdicts from the last reading of YouTube Analytics…
   await load("auto"); // …then fresh ones
   await loadWatch();
+  await loadReports();
 });

@@ -1,0 +1,9 @@
+[Unit]
+Description=video-studio: counters of the latest videos every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

@@ -41,6 +41,11 @@ def test_visibility(platform, entry, video, meta, state, label):
     assert (result["state"], result["label"]) == (state, label)
 
 
+def test_visibility_given_up():
+    result = studio.visibility("tiktok", None, None, {"schedule": "2026-11-20T18:00+00:00"}, True, NOW, True)
+    assert (result["state"], result["label"]) == ("none", "Gave up")
+
+
 # --------------------------------------------------------------------- fixtures
 class Call:
     def __init__(self, result):
@@ -292,6 +297,21 @@ def test_empty_user_list_refuses_everyone():
     assert user is None and "alice" in reason
 
 
+def test_reports_and_typed_figures_over_http(web):
+    for path in ("/performance.js", "/api/reports"):
+        assert web(path)[0] == 403
+    assert web("/performance.js", SIGNED)[0] == 200
+    status, body, _ = web("/api/reports", SIGNED)
+    data = json.loads(body)
+    assert status == 200 and data["videos"]["youtube:yt1"]["verdict"]["title"] == "Waiting for YouTube Analytics"
+    assert data["markdown"].startswith("# Lessons")
+    path, change = "/api/studio-figures/youtube/yt1", '{"stayedToWatch": "76"}'
+    headers = SIGNED | {"Content-Type": "application/json", "X-VS-Request": "1"}
+    assert web(path, SIGNED | {"Content-Type": "application/json"}, change)[0] == 403
+    assert web(path, headers, change)[0] == 400  # nothing is typed by hand for YouTube
+    assert web("/api/studio-figures/instagram/yt1", headers, change)[0] == 404
+
+
 def test_page_and_dashboard(web):
     status, body, headers = web("/", SIGNED)
     assert status == 200 and "app.js" in body and "frame-ancestors 'none'" in headers["Content-Security-Policy"]
@@ -376,8 +396,10 @@ def test_analytics(project):
     fake = FakeAnalytics()
     app = studio.Studio(analytics_factory=lambda: fake)
     summary = app.analytics_videos()
-    assert summary["available"] and summary["videos"]["yt1"] == {"views": 100, "averageViewPercentage": 72.5,
-                                                                 "endRatio": 0.4}
+    assert summary["available"] and summary["videos"]["yt1"] == {
+        "views": 100, "averageViewPercentage": 72.5, "endRatio": 0.4,
+        "hookRatio": None, "drop": None, "relative": None}  # no duration known for this video
+    assert collect.read_json(collect.STATS / "analytics.json")["videos"] == summary["videos"]
     detail = app.analytics("yt1")
     assert detail["endRatio"] == 0.4 and detail["sources"][0]["insightTrafficSourceType"] == "SHORTS"
     assert detail["viewers"] == [{"ageGroup": "age25-34", "gender": "male", "viewerPercentage": 60.0}]
@@ -401,11 +423,43 @@ def test_end_ratio_needs_the_end():
     assert studio.end_ratio([{"elapsedVideoTimeRatio": 0.5, "audienceWatchRatio": 0.9}]) is None
 
 
+# ------------------------------------------------------------------- video info
+def test_platform_texts_say_what_differs_from_youtube():
+    meta = {"title": "Shark", "description": "Lesson #4. Who won?\n\n#GTA6 #Shorts", "tags": ["gta"],
+            "caption": "Lesson #4 🚲 Who won?", "hashtags": ["#GTA6", "#b", "#c", "#d", "#e"],
+            "tiktok": {"extra_hashtags": ["#fyp"]}}
+    youtube, tiktok = studio.platform_texts(meta, {})
+    assert (youtube["platform"], youtube["title"], youtube["tags"]) == ("youtube", "Shark", ["gta"])
+    assert youtube["body"] == "Lesson #4. Who won?" and youtube["hashtags"] == ["#GTA6", "#Shorts"]
+    assert "differs" not in youtube
+    assert tiktok["body"] == "Lesson #4 🚲 Who won?" and tiktok["dropped"] == ["#fyp"]
+    assert tiktok["hashtags"] == ["#GTA6", "#b", "#c", "#d", "#e"]
+    assert tiktok["differs"] == {"text": True, "hashtags": True}
+
+
+@pytest.mark.parametrize("caption, hashtags, differs", [
+    ("Be a hero", ["#B", "#a"], {"text": False, "hashtags": False}),  # order, case and line breaks aside
+    ("Be a hero", ["#a"], {"text": False, "hashtags": True}),
+    ("Be the hero", ["#a", "#b"], {"text": True, "hashtags": False}),
+])
+def test_platform_texts_compare_text_and_hashtags_apart(caption, hashtags, differs):
+    meta = {"title": "Shark", "description": "Be a hero #a #b", "caption": caption, "hashtags": hashtags}
+    assert studio.platform_texts(meta, {})[1]["differs"] == differs
+
+
+def test_platform_texts_use_the_platform_values():
+    meta = {"title": "Shark", "description": "d", "youtube": {"title": "Shark!", "description": "yt", "tags": ["x"]},
+            "caption": "c", "instagram": {"caption": "ig"}}
+    youtube, tiktok, instagram = studio.platform_texts(meta, {})
+    assert (youtube["title"], youtube["text"], youtube["tags"]) == ("Shark!", "yt", ["x"])
+    assert tiktok["text"] == "c" and instagram["text"] == "ig"
+
+
 # ------------------------------------------------------------------ publish.json
 def test_edit_json(project):
     app = studio.Studio()
     info = app.project(project.name)
-    assert info["tiktok_text"] == "Be a hero\n\n#a" and json.loads(info["json"])["title"] == "Shark"
+    assert info["platforms"][1]["text"] == "Be a hero\n\n#a" and json.loads(info["json"])["title"] == "Shark"
     meta = json.loads(info["json"]) | {"title": "Shark 2"}
     assert app.update_project_json(project.name, {"json": json.dumps(meta), "version": info["version"]}) == {"changed": True}
     saved = json.loads((project / "publish.json").read_text(encoding="utf-8"))
