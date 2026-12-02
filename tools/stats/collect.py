@@ -72,19 +72,28 @@ def match_tiktok(video: dict, local: list[dict]) -> str | None:
     """Links a TikTok video to a project folder: by id, otherwise by the start of the caption.
 
     In draft (inbox) mode, TikTok does not return the id of the final video, so the first 20
-    alphanumeric characters of the caption are compared. Among several matches (episodes of a series
-    start alike), the longest common start wins, then the upload date breaks ties.
+    alphanumeric characters of the caption are compared, or of the title: the caption is finished
+    by hand in the TikTok app, which may start it with the YouTube title instead. Among several
+    matches (episodes of a series start alike), the longest common start wins, then the upload
+    date breaks ties.
     """
     for lv in local:
         if lv["tiktok_id"] and lv["tiktok_id"] == video["id"]:
             return lv["folder"]
     desc = _norm(video.get("title", ""))
-    candidates = [lv for lv in local
-                  if desc and _norm(lv["caption"])[:20] and desc.startswith(_norm(lv["caption"])[:20])]
+
+    def common(lv) -> int:
+        """Longest start shared with the caption or the title, 0 under 20 characters (or the text)."""
+        best = 0
+        for text in map(_norm, (lv["caption"], lv.get("title"))):
+            n = sum(1 for _ in takewhile(lambda pair: pair[0] == pair[1], zip(desc, text)))
+            best = max(best, n if text and n >= min(20, len(text)) else 0)
+        return best
+
+    shared = {lv["folder"]: common(lv) for lv in local} if desc else {}
+    candidates = [lv for lv in local if shared.get(lv["folder"])]
     if len(candidates) > 1:
-        common = {lv["folder"]: sum(1 for _ in takewhile(lambda pair: pair[0] == pair[1],
-                                                         zip(desc, _norm(lv["caption"])))) for lv in candidates}
-        candidates = [lv for lv in candidates if common[lv["folder"]] == max(common.values())]
+        candidates = [lv for lv in candidates if shared[lv["folder"]] == max(shared.values())]
     if len(candidates) > 1 and video.get("published"):
         when = datetime.fromisoformat(video["published"])
 

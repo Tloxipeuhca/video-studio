@@ -35,6 +35,16 @@ def test_match_tiktok_series():
     assert collect.match_tiktok(v, local) == "ep1"
 
 
+def test_match_tiktok_by_title():
+    # caption finished by hand in the TikTok app, starting with the YouTube title
+    local = [{"folder": f"ep{n}", "title": f"How to Fail at Life in GTA 6 #0{n} - Title {n}",
+              "caption": f"Lesson #{n} of How to Fail at Life in GTA 6", "tiktok_id": None, "tiktok_at": None}
+             for n in (3, 4)]
+    v = {"id": "1", "title": "How to Fail at Life in GTA 6 #04 - Title 4 #GTA6 #fyp"}
+    assert collect.match_tiktok(v, local) == "ep4"
+    assert collect.match_tiktok({"id": "2", "title": "Something else entirely"}, local) is None
+
+
 def _thread(author_channel, reply_channels=()):
     return {"snippet": {"videoId": "yt1", "totalReplyCount": len(reply_channels), "topLevelComment": {
         "id": "c1", "snippet": {"authorDisplayName": "Bob", "authorChannelId": {"value": author_channel},
