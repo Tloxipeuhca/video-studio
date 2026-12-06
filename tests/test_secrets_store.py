@@ -5,7 +5,7 @@ import pytest
 
 from secrets_store import KEYS, FileStore, GopassStore, SecretError, make_store
 
-TOKEN = {"access_token": "act.SECRET-VALUE-123", "refresh_token": "rft.SECRET-VALUE-456",
+TOKEN = {"access_token": "act.SECRET-VALUE-123", "refresh_token": "rft.SECRET-VALUE-456",  # secret-scan: ignore
          "expires_at": "2026-11-27T10:00:00+00:00", "refresh_expires_at": "2027-11-26T10:00:00+00:00"}
 
 
@@ -30,7 +30,8 @@ def test_gopass_roundtrip(fake_gopass):
 
 def test_gopass_keys_under_prefix(fake_gopass):
     assert fake_gopass.key("youtube.token.json") == "coffre/test/youtube/token"
-    assert set(KEYS) == {"youtube.client_secret.json", "youtube.token.json", "tiktok_app.json", "tiktok.token.json"}
+    assert set(KEYS) == {"youtube.client_secret.json", "youtube.token.json", "tiktok_app.json",
+                         "tiktok.token.json", "instagram.token.json"}
 
 
 def test_gopass_missing_is_none(fake_gopass):

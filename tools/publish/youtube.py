@@ -11,6 +11,7 @@ import random
 import time
 from pathlib import Path
 
+import accounts
 from common import (video_for, PublishError, die, headless, load_meta, load_secret, log, platform_meta,
                     published_entry, record, resolve_cover, save_secret, LOOPBACK, free_port,
                     setup_auth_browser)
@@ -42,8 +43,29 @@ CHUNK_SIZE = 8 * 1024 * 1024
 
 
 # --------------------------------------------------------------------------- auth
-def get_credentials(authorize: bool = False):
-    """Valid credentials, refreshed if needed.
+def _token_data(creds, previous: dict | None) -> dict:
+    """Token to store: the credentials, plus the channel recorded at authorization."""
+    data = json.loads(creds.to_json())
+    for key in ("channel_id", "channel_title"):
+        if (previous or {}).get(key):
+            data[key] = previous[key]
+    return data
+
+
+def _channel_of(creds) -> tuple[str, str]:
+    """(id, title) of the channel the credentials give access to."""
+    from googleapiclient.discovery import build
+    svc = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    items = svc.channels().list(part="id,snippet", mine=True).execute().get("items") or []
+    if not items:
+        raise PublishError("This Google account has no YouTube channel.")
+    return items[0]["id"], items[0]["snippet"]["title"]
+
+
+def get_credentials(authorize: bool = False, account: str | None = None, replace: bool = False):
+    """Valid credentials of the account (the default one if None), refreshed if needed.
+
+    replace: authorizing may swap the channel recorded for this account (otherwise refused).
 
     authorize=True (--auth-only) allows waiting for a new authorization on a server without a
     display; otherwise such a run would hang forever, holding the publishing lock.
@@ -52,8 +74,9 @@ def get_credentials(authorize: bool = False):
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
 
+    account = accounts.resolve(P, account)
     creds = None
-    info = load_secret(TOKEN_NAME, required=False)
+    info = load_secret(TOKEN_NAME, required=False, account=account)
     if info:
         # the granted scopes are kept: passing only SCOPES would drop the optional one at refresh
         creds = Credentials.from_authorized_user_info(info, info.get("scopes") or SCOPES)
@@ -73,13 +96,13 @@ def get_credentials(authorize: bool = False):
         else:
             # Google keeps the same refresh token: not saving the new access token loses nothing
             try:
-                save_secret(TOKEN_NAME, json.loads(creds.to_json()))
+                save_secret(TOKEN_NAME, _token_data(creds, info), account)
             except PublishError as exc:
                 log(P, f"WARNING: refreshed token not saved, continuing with it. {exc}")
             return creds
     if headless() and not authorize:
-        raise PublishError("New YouTube authorization needed: run tools\\deploy\\auth_tunnel.ps1 youtube "
-                           "on the PC.")
+        raise PublishError(f"New YouTube authorization needed for account \"{account}\": run "
+                           f"tools\\deploy\\auth_tunnel.ps1 youtube -Account {account} on the PC.")
     flow = InstalledAppFlow.from_client_config(client_config(), SCOPES + [ANALYTICS_SCOPE])
     setup_auth_browser()
     port = free_port(AUTH_PORTS, P)
@@ -96,14 +119,31 @@ def get_credentials(authorize: bool = False):
                 "\"Back to safety\" or \"Cancel\", wrong account selected, account missing from the "
                 "test users (Google Auth Platform > Audience).") from exc
         raise
-    save_secret(TOKEN_NAME, json.loads(creds.to_json()))
-    log(P, "Token saved.")
+    channel_id, title = _channel_of(creds)
+    known = (info or {}).get("channel_id")
+    if known and known != channel_id and not replace:
+        raise PublishError(f"Account \"{account}\" is the channel \"{info.get('channel_title')}\", but you "
+                           f"authorized \"{title}\". Nothing saved. Pick the right channel, or add "
+                           "--replace-channel to change the channel of this account.")
+    data = json.loads(creds.to_json()) | {"channel_id": channel_id, "channel_title": title}
+    save_secret(TOKEN_NAME, data, account)
+    log(P, f"Token saved for account \"{account}\": channel \"{title}\" ({channel_id}).")
     return creds
 
 
-def service():
+def service(account: str | None = None):
     from googleapiclient.discovery import build
-    return build("youtube", "v3", credentials=get_credentials(), cache_discovery=False)
+    return build("youtube", "v3", credentials=get_credentials(account=account), cache_discovery=False)
+
+
+def _check_channel(svc, account: str) -> None:
+    """Refuses to publish if the token no longer gives the channel recorded for the account."""
+    known = (load_secret(TOKEN_NAME, required=False, account=account) or {}).get("channel_id")
+    if not known:  # token authorized before accounts existed: nothing to compare
+        return
+    items = svc.channels().list(part="id", mine=True).execute().get("items") or []
+    if not items or items[0]["id"] != known:
+        raise PublishError(f"The token of account \"{account}\" no longer gives its channel: not publishing.")
 
 
 # ------------------------------------------------------------------------- upload
@@ -144,7 +184,7 @@ def _thumbnail(svc, video_id: str, thumb: Path) -> None:
 
 
 def publish(video: Path, meta: dict, *, private: bool = False, publish_at: str | None = None,
-            dry_run: bool = False) -> dict:
+            dry_run: bool = False, account: str | None = None) -> dict:
     pm = platform_meta(meta, P)
     title = pm.get("title") or meta.get("title")
     if not title or len(title) > 100:
@@ -170,7 +210,9 @@ def publish(video: Path, meta: dict, *, private: bool = False, publish_at: str |
         return {}
 
     from googleapiclient.http import MediaFileUpload
-    svc = service()
+    account = accounts.resolve(P, account)
+    svc = service(account)
+    _check_channel(svc, account)
     media = MediaFileUpload(str(video), mimetype="video/mp4", chunksize=CHUNK_SIZE, resumable=True)
     log(P, f"Uploading {video.name} ({video.stat().st_size / 1e6:.1f} MB)…")
     resp = _resumable(svc.videos().insert(part="snippet,status", body=body, media_body=media))
@@ -190,27 +232,31 @@ def main() -> None:
     ap.add_argument("--privacy", choices=["public", "unlisted", "private"])
     ap.add_argument("--publish-at")
     ap.add_argument("--auth-only", action="store_true")
+    ap.add_argument("--account", help="account (channel) to use; default: VS_DEFAULT_ACCOUNT_YOUTUBE or default")
+    ap.add_argument("--replace-channel", action="store_true",
+                    help="with --auth-only: let the account point to another channel")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
     try:
         if a.auth_only:
-            get_credentials(authorize=True)
+            get_credentials(authorize=True, account=a.account, replace=a.replace_channel)
             log(P, "Authorization OK.")
             return
         if not a.video:
             ap.error("video path required (or --auth-only)")
         video = video_for(a.video)
-        prev = published_entry(video, P)
+        account = accounts.resolve(P, a.account)
+        prev = published_entry(video, P, account)
         if prev and not a.force and not a.dry_run:
             log(P, f"Already published ({prev.get('url') or 'manually'}). Use --force to upload again.")
             return
         meta = load_meta(video, a.meta)
         if a.privacy:
             meta.setdefault(P, {})["privacy"] = a.privacy
-        res = publish(video, meta, publish_at=a.publish_at, dry_run=a.dry_run)
+        res = publish(video, meta, publish_at=a.publish_at, dry_run=a.dry_run, account=a.account)
         if res:
-            record(video, P, res)
+            record(video, P, res, account)
     except PublishError as e:
         die(f"[{P}] ERROR: {e}")
 

@@ -16,13 +16,35 @@ import sys
 import threading
 from pathlib import Path
 
-from common import ROOT, log
-from secrets_store import MAX_MESSAGE, SecretError, broker_socket, make_store
+from common import ROOT, PublishError, log
+from secrets_store import MAX_MESSAGE, SecretError, broker_socket, make_store, split_name
 
 P = "secrets"
 # What the web page uses: nothing that allows a new authorization, and it can only rewrite tokens
 READ = frozenset({"youtube.token.json", "tiktok_app.json", "tiktok.token.json", "web.proxy.json"})
 WRITE = frozenset({"youtube.token.json", "tiktok.token.json"})
+PLATFORM_OF = {"youtube.token.json": "youtube", "tiktok.token.json": "tiktok",
+               "instagram.token.json": "instagram"}
+
+
+def allowed_name(name, allowed: frozenset) -> bool:
+    """A plain secret of the list, or its token for an account declared in .env (never an invented one)."""
+    if not isinstance(name, str):
+        return False
+    try:
+        base, account = split_name(name)
+    except SecretError:
+        return False
+    if base not in allowed:
+        return False
+    if account is None:
+        return True
+    import accounts
+    try:
+        return base in PLATFORM_OF and accounts.find(PLATFORM_OF[base], account) is not None
+    except PublishError as e:  # .env lists an invalid account: said in the log, refused to the caller
+        log(P, f"Accounts of {PLATFORM_OF.get(base)} unreadable: {e}")
+        return False
 
 
 def answer(store, line: bytes, lock: threading.Lock) -> dict:
@@ -30,10 +52,10 @@ def answer(store, line: bytes, lock: threading.Lock) -> dict:
     try:
         request = json.loads(line)
         op, name = request["op"], request["name"]
-        if op == "get" and name in READ:
+        if op == "get" and allowed_name(name, READ):
             with lock:
                 return {"ok": True, "data": store.get(name)}
-        if op == "put" and name in WRITE and isinstance(request.get("data"), dict) and request["data"]:
+        if op == "put" and allowed_name(name, WRITE) and isinstance(request.get("data"), dict) and request["data"]:
             with lock:
                 store.put(name, request["data"])
             log(P, f"{name} updated.")

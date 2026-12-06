@@ -4,6 +4,11 @@
     python tools/publish/run.py --scan videos                   (every video not yet published)
     python tools/publish/run.py --scan videos --due             (scheduled videos whose time has come)
     Options: --platforms youtube,tiktok,instagram  --test  --dry-run  --force  --due
+             --account youtube=ChannelA,tiktok=Other  (repeat to publish on several accounts)
+
+Account of each platform: --account, otherwise "accounts" of publish.json, otherwise the default
+account (docs/metadata.md). A video is published once per account: published.json and attempts.json
+hold one entry each ("youtube" for the original account, "youtube@ChannelA" for another).
 
 --due  : keeps only the videos whose publish.json has a "schedule" (ISO date) already reached and
          that are not yet published on every requested platform. Used by the systemd timer of the
@@ -19,12 +24,14 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+import accounts
 import instagram
 import notify
 import tiktok
 import youtube
+from secrets_store import DEFAULT_ACCOUNT
 from common import (MAX_ATTEMPTS, PublishError, PublishPending, clear_failures, count_failure,
-                    gave_up, is_due, load_meta, lock_path, log, published_entry, record,
+                    entry_key, gave_up, is_due, load_meta, lock_path, log, published_entry, record,
                     single_instance, video_for)
 
 PUBLISHERS = {"youtube": youtube.publish, "instagram": instagram.publish, "tiktok": tiktok.publish}
@@ -45,11 +52,29 @@ def find_videos(root: Path) -> list[Path]:
     return sorted(set(v for v in found if v.exists()))
 
 
-def _due(video: Path, platforms: list[str]) -> bool:
+def _published(video: Path, meta: dict, platform: str, account: str, override: dict | None = None) -> dict | None:
+    """What was published for this account.
+
+    When the default account was changed in .env, a video that names no account for the platform and
+    went out before is counted as published: otherwise the timer would send every old scheduled video
+    again, on the new channel. Naming the account (publish.json, --account) sends it.
+    """
+    entry = published_entry(video, platform, account)
+    if entry or account == DEFAULT_ACCOUNT or platform in (override or {}):
+        return entry
+    try:
+        named = platform in accounts.meta_accounts(meta)
+    except PublishError:
+        named = True
+    return None if named else published_entry(video, platform)
+
+
+def _due(video: Path, platforms: list[str], override: dict | None = None) -> bool:
     try:
         meta = load_meta(video)
-        return is_due(meta) and any(not published_entry(video, p) and gave_up(video, meta, p) is None
-                                    for p in platforms)
+        return is_due(meta) and any(
+            not _published(video, meta, p, acc, override) and gave_up(video, meta, p, acc) is None
+            for p, acc in accounts.targets(meta, platforms, override))
     except PublishError as e:
         log("run", f"skipped: {e}")
         return False
@@ -60,6 +85,9 @@ def main() -> int:
     ap.add_argument("videos", nargs="*", type=Path)
     ap.add_argument("--scan", type=Path)
     ap.add_argument("--platforms", default="youtube,tiktok")
+    ap.add_argument("--account", action="append", default=[], metavar="PLATFORM=ACCOUNT",
+                    help="account of a platform, e.g. youtube=ChannelA (comma separated, or repeated "
+                         "to publish on several); default: publish.json, then the default account")
     ap.add_argument("--test", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true")
@@ -84,8 +112,15 @@ def _run(ap, a) -> int:
     unknown = set(platforms) - PUBLISHERS.keys()
     if unknown:
         ap.error(f"unknown platforms: {', '.join(sorted(unknown))}")
+    try:
+        override = accounts.parse_override(a.account)
+    except PublishError as e:
+        ap.error(str(e))
+    if set(override) - set(platforms):
+        ap.error(f"--account for {', '.join(sorted(set(override) - set(platforms)))}, "
+                 "which is not in --platforms")
     if a.due:
-        videos = [v for v in videos if _due(v, platforms)]
+        videos = [v for v in videos if _due(v, platforms, override)]
         if not videos:
             return 0  # nothing to do: stay silent (runs every 5 min)
 
@@ -99,52 +134,61 @@ def _run(ap, a) -> int:
             log("run", f"ERROR: {e}")
             failures += 1
             continue
+        try:
+            slots = accounts.targets(meta, platforms, override)
+        except PublishError as e:  # unknown account: nothing is published for this video
+            log("run", f"ERROR: {e}")
+            failures += 1
+            continue
+        # one slot per platform account; "key" is its name in the logs, the recap and published.json
         results, errors, abandoned = {}, {}, set()
-        for p in platforms:
+        for p, account in slots:
+            key = entry_key(p, account)
+            tag = key.replace("@", ":")  # log label
             if a.test and p == "instagram":
-                log(p, "no private publishing available, skipped in --test mode.")
+                log(tag, "no private publishing available, skipped in --test mode.")
                 continue
-            prev = published_entry(video, p)
+            prev = _published(video, meta, p, account, override)
             if prev and not a.force and not a.dry_run:
-                log(p, f"already published ({prev.get('url') or 'manually'}), skipped.")
+                log(tag, f"already published ({prev.get('url') or 'manually'}), skipped.")
                 continue
-            last_error = gave_up(video, meta, p) if limited else None
+            last_error = gave_up(video, meta, p, account) if limited else None
             if last_error is not None:
-                log(p, f"given up after {MAX_ATTEMPTS} failed attempts, skipped.")
-                errors[p] = last_error
-                abandoned.add(p)
+                log(tag, f"given up after {MAX_ATTEMPTS} failed attempts, skipped.")
+                errors[key] = last_error
+                abandoned.add(key)
                 continue
             try:
-                res = PUBLISHERS[p](video, meta, private=a.test, dry_run=a.dry_run)
+                res = PUBLISHERS[p](video, meta, private=a.test, dry_run=a.dry_run, account=account)
                 if res and a.test:
-                    log(p, f"--test mode: log not modified (test copy: {res.get('url')}).")
+                    log(tag, f"--test mode: log not modified (test copy: {res.get('url')}).")
                 elif res:
-                    record(video, p, res)
-                    clear_failures(video, p)
+                    record(video, p, res, account)
+                    clear_failures(video, p, account)
                 if res:
-                    results[p] = res
+                    results[key] = res
                 continue
             except PublishPending as e:  # only asked for a status: not an attempt
-                log(p, f"ERROR: {e}")
-                errors[p] = str(e)
+                log(tag, f"ERROR: {e}")
+                errors[key] = str(e)
                 failures += 1
                 continue
             except PublishError as e:
-                log(p, f"ERROR: {e}")
-                errors[p] = str(e)
+                log(tag, f"ERROR: {e}")
+                errors[key] = str(e)
             except Exception as e:  # unexpected error: carry on with the others
-                log(p, f"Unexpected ERROR: {e!r}")
-                errors[p] = repr(e)
+                log(tag, f"Unexpected ERROR: {e!r}")
+                errors[key] = repr(e)
             failures += 1
             if limited:
-                count = count_failure(video, meta, p, errors[p])
-                log(p, f"Failed attempt {count}/{MAX_ATTEMPTS}.")
+                count = count_failure(video, meta, p, errors[key], account)
+                log(tag, f"Failed attempt {count}/{MAX_ATTEMPTS}.")
                 if count >= MAX_ATTEMPTS:
-                    log(p, "Giving up: change the schedule or run this video by hand.")
-                    abandoned.add(p)
+                    log(tag, "Giving up: change the schedule or run this video by hand.")
+                    abandoned.add(key)
         if not a.dry_run:  # every platform has answered: recap by e-mail
-            notify.after_run(video, meta, platforms, results, errors, test=a.test,
-                             abandoned=abandoned)
+            notify.after_run(video, meta, [entry_key(p, acc) for p, acc in slots], results, errors,
+                             test=a.test, abandoned=abandoned)
     print(f"\nDone, {failures} error(s).")
     return 1 if failures else 0
 

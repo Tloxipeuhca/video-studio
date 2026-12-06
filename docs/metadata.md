@@ -33,6 +33,7 @@ Each video folder has a `publish.json`. Paths are relative to that folder.
 | `thumbnail` | No | Reference cover image |
 | `cover_time_ms` | No | Position in the video used when an image cannot be sent |
 | `cover_url` | No | Public image URL (the only way to send it to Instagram) |
+| `accounts` | No | Account (channel) of each platform: `{"youtube": "ChannelA", "tiktok": ["A", "B"]}`. A list publishes the video once on each account. Without it, the default account ([configuration.md](configuration.md#several-accounts-per-platform)). `--account youtube=X` on the command line takes priority |
 | `schedule` | No | Automatic publishing time on the server, ISO 8601: `2026-11-28T18:00` (server local time) or `2026-11-28T18:00+01:00`. Without it, manual publishing only. Written by `push_video.ps1 -Schedule` |
 
 Each `youtube`, `tiktok` (and `instagram`) block can override these fields for its platform, and add:
@@ -67,7 +68,11 @@ the cover text inside it (`end_card()` in `tools/montage/editkit.py` does).
 ## `published.json` log
 
 Filled by the scripts after each upload (id, link, date). A platform already present is never
-published again, unless `--force` is used. A manual upload is recorded by hand:
+published again, unless `--force` is used. The original account (`default`) keeps the plain platform
+name (`"youtube"`); another account is `"youtube@ChannelA"` (and its entry has an `"account"` field).
+`attempts.json` and the recap e-mail follow the same names, and a TikTok upload waiting for
+confirmation is `pending.<account>.json`. Statistics and the web page read each account on its own.
+A manual upload is recorded by hand (for another account, use its key, `"youtube@ChannelA"`):
 `"youtube": { "manual": true, "uploadedAt": "2026-11-25" }`.
 
 ## Scheduling

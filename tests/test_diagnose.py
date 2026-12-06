@@ -175,8 +175,8 @@ def test_typed_figures_are_kept_with_their_views(stats):
     app = studio.Studio()
     assert app.save_figures("tiktok", "t1", {"favourites": "38", "avgWatchSeconds": "11,2"}) == {
         "changed": ["avgWatchSeconds", "favourites"]}
-    state = collect.read_json(stats / "latest.json")
-    state["videos"][0]["views"] = 9000
+    state = collect.load_state()
+    next(v for v in state["videos"] if v["id"] == "t1")["views"] = 9000
     collect.write_state(state)
     # the form sends every field again: an unchanged figure keeps its views and date
     assert app.save_figures("tiktok", "t1", {"favourites": "38", "avgWatchSeconds": "12"}) == {
@@ -202,7 +202,7 @@ def test_typed_figures_are_kept_with_their_views(stats):
 def test_typed_figures_refused(stats, platform, video, changes, message):
     with pytest.raises(PublishError, match=message):
         studio.Studio().save_figures(platform, video, changes)
-    assert not (stats / "studio.json").exists()
+    assert diagnose.load_studio() == {}
 
 
 class Analytics:
@@ -229,7 +229,7 @@ class Analytics:
 
 
 def test_refused_extra_figures_keep_the_others_and_feed_the_lessons(stats):
-    state = collect.read_json(stats / "latest.json")
+    state = collect.load_state()
     feedback.refresh_analytics(state, Analytics())
     saved = watch.load_snapshot()["videos"]["y1"]
     assert saved["shares"] == 4 and saved["hookRatio"] == pytest.approx(0.9) and "comments" not in saved
@@ -243,5 +243,5 @@ def test_failed_reading_keeps_the_last_one(stats):
     class Down:
         def reports(self):
             raise RuntimeError("down")
-    feedback.refresh_analytics(collect.read_json(stats / "latest.json"), Down())
+    feedback.refresh_analytics(collect.load_state(), Down())
     assert watch.load_snapshot()["videos"]["y1"]["shares"] == 3

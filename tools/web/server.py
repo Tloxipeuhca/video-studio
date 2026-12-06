@@ -11,7 +11,7 @@ secret header added by the proxy (nothing else on the network can call the page 
   - local name (VS_WEB_LOCAL_HOST, optional): no sign-in, the proxy restricts it to the home network
     and marks the request "lan".
 Settings (.env, see docs/web.md): VS_WEB_HOST, VS_WEB_LOCAL_HOST, VS_WEB_BIND, VS_WEB_PORT,
-VS_WEB_USERS.
+VS_WEB_USERS, VS_WEB_ACCESS (who may see or change which account, see access.py).
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ import os
 import re
 import secrets
 import sys
+import time
 import traceback
 from datetime import datetime, timezone
 from http import HTTPStatus
@@ -33,6 +34,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from studio import NeedsConfirmation, Studio  # noqa: E402  (also sets the tools/ import paths)
 
+import accounts  # noqa: E402
+import collect  # noqa: E402
+from access import DEV_USER, LAN_USER, Access  # noqa: E402
 from common import ROOT, PublishError, load_secret, log, read_json, save_secret  # noqa: E402
 from settings import get  # noqa: E402
 
@@ -43,6 +47,7 @@ FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascrip
 SECRET_NAME = "web.proxy.json"
 SECRET_HEADER = "X-VS-Proxy-Secret"
 ACCESS_HEADER = "X-VS-Access"  # set by the proxy route: "sso" or "lan"
+ACCOUNT_HEADER = "X-VS-Account-"  # + platform: the account the page works on (default: the default one)
 REQUEST_HEADER = "X-VS-Request"  # set by app.js: another site cannot add it without a CORS preflight
 MAX_BODY = 64 * 1024
 DEFAULT_PORT = 8235
@@ -92,6 +97,112 @@ ROUTES = [
 ]
 
 
+PLATFORM_ROUTE = re.compile(r"/api/(?:(youtube|tiktok|instagram)/|studio-figures/(youtube|tiktok|instagram)/)")
+DENIED = "Account not available."  # the same answer for an account that does not exist
+LABEL_TTL = 3600
+LABEL_FIELDS = {"youtube": ("youtube.token.json", "channel_title"),
+                "tiktok": ("tiktok.token.json", "display_name"),
+                "instagram": ("instagram.token.json", "username")}
+_labels: dict[tuple[str, str], tuple[float, str | None]] = {}
+
+
+class Refused(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+class Request:
+    """The accounts a request works on, and the platforms its user may see."""
+
+    def __init__(self, scope: dict, readable: frozenset, can_write=None):
+        self.scope, self.readable, self.can_write = scope, readable, can_write
+
+
+def resolve_request(access: Access, headers, query: dict, method: str, path: str, user: str) -> Request:
+    """The account of each platform comes from the X-VS-Account-<platform> header, or the query
+    (?youtube=ChannelA: the page of a channel, a media link); none: the default account.
+
+    Raises Refused for an unknown account and for a platform route (or a change of a project) the user
+    has no right on. A platform the user may not read is only left out of the answers.
+    """
+    scope = {}
+    for platform in accounts.PLATFORMS:
+        try:
+            scope[platform] = accounts.resolve(platform, headers.get(ACCOUNT_HEADER + platform) or query.get(platform))
+        except PublishError as e:
+            log(P, f"{user}: {path}: {e}")
+            raise Refused(403, DENIED) from None
+    write = method == "POST"
+    found = PLATFORM_ROUTE.match(path)
+    if found:
+        platform = found.group(1) or found.group(2)
+        if not access.can(user, platform, scope[platform], write):
+            log(P, f"{user}: {path}: no {'write' if write else 'read'} right on {platform}/{scope[platform]}.")
+            raise Refused(403, DENIED)
+    elif write and path.startswith("/api/projects/"):  # belongs to no account: needs a right on one of them
+        if not any(access.can(user, p, scope[p], write=True) for p in accounts.PLATFORMS):
+            log(P, f"{user}: {path}: read-only.")
+            raise Refused(403, DENIED)
+    only = query.get("only")  # ?only=youtube: the page asks for one channel at a time and merges them itself
+    if only is not None and only not in accounts.PLATFORMS:
+        raise Refused(400, "Unknown platform.")
+    return Request(scope, frozenset(p for p in accounts.PLATFORMS
+                                    if (only is None or p == only) and access.can(user, p, scope[p])),
+                   lambda platform, account: access.can(user, platform, account, write=True))
+
+
+def label_of(platform: str, account: str) -> str | None:
+    """Name of the channel or account behind an account name, as recorded at authorization (cached)."""
+    now = time.monotonic()
+    cached = _labels.get((platform, account))
+    if cached and cached[0] > now:
+        return cached[1]
+    name, field = LABEL_FIELDS[platform]
+    try:
+        label = (load_secret(name, required=False, account=account) or {}).get(field)
+    except PublishError:
+        label = None
+    _labels[(platform, account)] = (now + LABEL_TTL, label if isinstance(label, str) else None)
+    return _labels[(platform, account)][1]
+
+
+def accounts_info(access: Access, user: str, scope: dict) -> dict:
+    """What the page needs to offer a choice: the accounts the user may see, and the one in use."""
+    out = {}
+    for platform in accounts.PLATFORMS:
+        try:
+            names = accounts.configured(platform)
+        except PublishError:
+            names = [accounts.DEFAULT_ACCOUNT]
+        out[platform] = {
+            "current": scope[platform], "default": accounts.default_account(platform),
+            "accounts": [{"name": a, "label": label_of(platform, a), "write": access.can(user, platform, a, True)}
+                         for a in names if access.can(user, platform, a)]}
+    return out
+
+
+def filter_dashboard(data: dict, readable: set[str]) -> dict:
+    """The dashboard without the platforms the user may not read."""
+    hidden = set(accounts.PLATFORMS) - readable
+    if not hidden:
+        return data
+    items = []
+    for item in data.get("videos", []):
+        rows = [r for r in item.get("platforms", []) if r.get("platform") in readable]
+        if item.get("platforms") and not rows:
+            continue
+        items.append(item | {"platforms": rows} | ({"youtube_id": None} if "youtube" in hidden else {}))
+    out = data | {"videos": items,
+                  "totals": {k: v for k, v in data.get("totals", {}).items() if k in readable},
+                  "accounts": {k: v for k, v in data.get("accounts", {}).items() if k in readable},
+                  "errors": [e for e in data.get("errors", [])
+                             if not any(h in str(e).lower() for h in hidden)]}
+    if "youtube" in hidden:  # comments only exist on YouTube
+        out |= {"pending": [], "comments_total": 0}
+    return out
+
+
 def byte_range(header: str | None, size: int) -> tuple[int, int] | None:
     """(first, last) byte asked by a Range header, None for the whole file.
 
@@ -114,8 +225,9 @@ def byte_range(header: str | None, size: int) -> tuple[int, int] | None:
 
 class Auth:
     def __init__(self, secret: str | None, users: str | None = None, host: str | None = None,
-                 dev: bool = False, local_host: str | None = None):
+                 dev: bool = False, local_host: str | None = None, access: Access | None = None):
         self.secret, self.dev, self.host = secret, dev, (host or "").lower()
+        self.access = access or Access()
         self.local_host = (local_host or "").lower()
         self.users = {u.strip().lower() for u in (users or "").split(",") if u.strip()}
 
@@ -125,7 +237,7 @@ class Auth:
             name = (headers.get("Host") or "").rsplit(":", 1)[0]
             if name not in ("127.0.0.1", "localhost"):  # DNS rebinding
                 return None, "Development mode: use http://127.0.0.1."
-            return "dev", ""
+            return DEV_USER, ""
         given = headers.get(SECRET_HEADER) or ""
         if not self.secret or not hmac.compare_digest(given.encode(), self.secret.encode()):
             return None, "This page is only reachable through its reverse proxy."
@@ -133,14 +245,15 @@ class Auth:
             name = (headers.get("Host") or "").rsplit(":", 1)[0].lower()
             if not self.local_host or name != self.local_host:
                 return None, "Local access is not enabled for this name (VS_WEB_LOCAL_HOST)."
-            return "lan", ""
+            return LAN_USER, ""
         names = [headers.get("X-authentik-username"), headers.get("X-authentik-email")]
         names = [n for n in names if n]
         if not names:
             return None, "Not signed in: the Authentik middleware is missing on the proxy route."
-        if not any(n.lower() in self.users for n in names):
+        allowed = [n for n in names if n.lower() in self.users]
+        if not allowed:
             return None, f"Signed in as \"{names[0]}\", which is not listed in VS_WEB_USERS."
-        return names[0], ""
+        return allowed[0], ""
 
     def same_origin(self, headers) -> bool:
         origin = headers.get("Origin")
@@ -194,16 +307,24 @@ def make_handler(studio: Studio, auth: Auth):
                 if method == "GET" and url.path == "/":  # tells which name to add to VS_WEB_USERS
                     log(P, f"Refused: {reason}")
                 return self._send(403, (reason + "\n").encode("utf-8"), "text/plain")
-            media = re.fullmatch(MEDIA_ROUTE, url.path)
-            if method == "GET" and media:
-                return self._media(unquote(media.group(1)), media.group(2))
-            if method == "GET" and url.path in FILES:
+            if method == "GET" and url.path in FILES:  # the page itself, whatever the address asks for
                 name, content_type = FILES[url.path]
                 return self._send(200, (STATIC / name).read_bytes(), content_type)
+            query = {k: v[0] for k, v in parse_qs(url.query).items()}
+            try:
+                req = resolve_request(auth.access, self.headers, query, method, url.path, user)
+            except Refused as e:
+                return self._json(e.status, {"error": e.message})
+            media = re.fullmatch(MEDIA_ROUTE, url.path)
+            if method == "GET" and media:
+                with studio.using(req.scope, req.readable, req.can_write):
+                    return self._media(unquote(media.group(1)), media.group(2))
+            if method == "GET" and url.path == "/api/accounts":
+                return self._json(200, accounts_info(auth.access, user, req.scope))
             for verb, pattern, action in ROUTES:
                 match = re.fullmatch(pattern, url.path)
                 if verb == method and match:
-                    return self._run(method, url, raw, user, action, [unquote(g) for g in match.groups()])
+                    return self._run(method, url, raw, user, req, action, [unquote(g) for g in match.groups()])
             self._json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
 
         def _media(self, folder: str, kind: str) -> None:
@@ -269,7 +390,7 @@ def make_handler(studio: Studio, auth: Auth):
                 return None
             return data
 
-        def _run(self, method: str, url, raw, user: str, action, args: list[str]) -> None:
+        def _run(self, method: str, url, raw, user: str, req: Request, action, args: list[str]) -> None:
             if method == "POST":
                 payload = self._body(raw)
                 if payload is None:
@@ -277,7 +398,8 @@ def make_handler(studio: Studio, auth: Auth):
             else:
                 payload = {k: v[0] for k, v in parse_qs(url.query).items()}
             try:
-                result = action(studio, payload, *args)
+                with studio.using(req.scope, req.readable, req.can_write):
+                    result = action(studio, payload, *args)
             except NeedsConfirmation as e:
                 return self._json(HTTPStatus.CONFLICT, {"error": str(e), "confirm": True})
             except PublishError as e:
@@ -294,6 +416,8 @@ def make_handler(studio: Studio, auth: Auth):
                 return self._json(HTTPStatus.BAD_GATEWAY, {"error": message})
             if method == "POST":
                 log(P, f"{user}: {url.path} done.")
+            elif url.path == "/api/dashboard":
+                result = filter_dashboard(result, set(req.readable))
             self._json(200, result)
 
     return Handler
@@ -393,9 +517,11 @@ def main() -> int:
         if a.traefik:
             print(traefik_config(host, bind, port, secret, local_host))
             return 0
-        auth = Auth(secret, get("VS_WEB_USERS"), host, dev=a.dev, local_host=local_host)
+        auth = Auth(secret, get("VS_WEB_USERS"), host, dev=a.dev, local_host=local_host,
+                    access=Access(get("VS_WEB_ACCESS")))
         if not a.dev and not auth.users:
             log(P, "VS_WEB_USERS is empty: every signed-in request is refused, the refusal shows the name.")
+        collect.migrate_legacy()  # statistics written before accounts existed
         server = ThreadingHTTPServer((bind, port), make_handler(Studio(), auth))
     except PublishError as e:
         log(P, f"ERROR: {e}")

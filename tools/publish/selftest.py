@@ -16,6 +16,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 
+import accounts
 from common import ROOT, PublishError, load_secret, secret_store
 from secrets_store import KEYS, GopassStore, SecretError
 
@@ -52,6 +53,12 @@ def config() -> None:
     check(ENV_FILE.exists(), ".env present", str(ENV_FILE) if ENV_FILE.exists() else "copy .env.example to .env")
     for name in ("VS_SECRETS_BACKEND", "VS_GOPASS_PREFIX", "VS_GOPASS_CMD", "VS_TIKTOK_SCOPES"):
         check(True, name, get(name) or "(not set, default value)")
+    for platform in accounts.PLATFORMS:
+        try:
+            check(True, f"{platform} accounts", ", ".join(accounts.configured(platform))
+                  + f" (default: {accounts.default_account(platform)})")
+        except PublishError as e:
+            check(False, f"{platform} accounts", str(e))
 
 
 def store() -> None:
@@ -108,24 +115,55 @@ def secrets_present() -> None:
                 check(f == "expires_at" or d > now, f"{where}: {f}",
                       f"{d:%Y-%m-%d %H:%M} UTC" + (" (expired, renewed automatically)"
                                                    if f == "expires_at" and d <= now else ""))
+    for platform, name in (("youtube", "youtube.token.json"), ("tiktok", "tiktok.token.json")):
+        try:
+            others = accounts.configured(platform)[1:]  # the default one is checked above
+        except PublishError as e:
+            check(False, f"{platform} accounts", str(e))
+            continue
+        for account in others:
+            where = f"{platform} account {account}"
+            try:
+                data = load_secret(name, required=False, account=account)
+            except PublishError as e:
+                check(False, where, str(e))
+                continue
+            missing = [f for f in REQUIRED[name] if f not in (data or {})]
+            check(data is not None and not missing, where,
+                  "no token: run auth_tunnel.ps1 -Account " + account if data is None
+                  else ("missing fields: " + ", ".join(missing) if missing else "token present"))
 
 
 def online() -> None:
     section("Online calls (read-only)")
-    try:
-        import youtube
-        resp = youtube.service().channels().list(part="snippet", mine=True).execute()
-        title = (resp.get("items") or [{}])[0].get("snippet", {}).get("title", "?")
-        check(True, "YouTube: token valid", f"account \"{title}\"")
-    except Exception as e:  # noqa: BLE001
-        check(False, "YouTube", f"{e}")
-    try:
-        import tiktok
-        info = tiktok.api("post/publish/creator_info/query/")
-        user = info.get("creator_username") or (info.get("data") or {}).get("creator_username", "?")
-        check(True, "TikTok: token valid", f"@{user}")
-    except Exception as e:  # noqa: BLE001
-        check(False, "TikTok", f"{e}")
+    for platform in ("youtube", "tiktok"):
+        try:
+            names = accounts.configured(platform)
+        except PublishError as e:
+            check(False, f"{platform} accounts", str(e))
+            continue
+        for account in names:
+            online_check(platform, account)
+
+
+def online_check(platform: str, account: str) -> None:
+    """One read-only call with the token of an account; any failure is a failed check."""
+    if platform == "youtube":
+        try:
+            import youtube
+            resp = youtube.service(account).channels().list(part="snippet", mine=True).execute()
+            title = (resp.get("items") or [{}])[0].get("snippet", {}).get("title", "?")
+            check(True, f"YouTube {account}: token valid", f"channel \"{title}\"")
+        except Exception as e:  # noqa: BLE001
+            check(False, f"YouTube {account}", f"{e}")
+    else:
+        try:
+            import tiktok
+            info = tiktok.api("post/publish/creator_info/query/", account=account)
+            user = info.get("creator_username") or (info.get("data") or {}).get("creator_username", "?")
+            check(True, f"TikTok {account}: token valid", f"@{user}")
+        except Exception as e:  # noqa: BLE001
+            check(False, f"TikTok {account}", f"{e}")
 
 
 def main() -> int:

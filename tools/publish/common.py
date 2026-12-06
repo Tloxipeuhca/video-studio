@@ -6,6 +6,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from secrets_store import DEFAULT_ACCOUNT
+
 ROOT = Path(__file__).resolve().parents[2]  # project root (tools/publish/ -> ../..)
 SECRETS = ROOT / "secrets"  # legacy mode (plain files), see secrets_store.py
 
@@ -53,11 +55,12 @@ def secret_store():
     return _STORE
 
 
-def load_secret(name: str, required: bool = True):
-    from secrets_store import SecretError
+def load_secret(name: str, required: bool = True, account: str | None = None):
+    """A secret; account: the token of that account (None or "default": the original one)."""
+    from secrets_store import SecretError, scoped
     store = secret_store()
     try:
-        data = store.get(name)
+        data = store.get(scoped(name, account))
     except SecretError as e:
         raise PublishError(str(e)) from None
     if data is None and required:
@@ -65,10 +68,10 @@ def load_secret(name: str, required: bool = True):
     return data
 
 
-def save_secret(name: str, data) -> None:
-    from secrets_store import SecretError
+def save_secret(name: str, data, account: str | None = None) -> None:
+    from secrets_store import SecretError, scoped
     try:
-        secret_store().put(name, data)
+        secret_store().put(scoped(name, account), data)
     except SecretError as e:
         raise PublishError(str(e)) from None
 
@@ -204,14 +207,30 @@ def file_id(video: Path) -> list[int] | None:
     return [stat.st_size, int(stat.st_mtime)]
 
 
-def published_entry(video: Path, platform: str) -> dict | None:
-    return (read_json(published_path(video), {}) or {}).get(platform)
+def entry_key(platform: str, account: str | None = None) -> str:
+    """Key of a platform account in published.json and attempts.json.
+
+    The original account ("default") keeps the plain platform name, so older files and readers stay
+    valid; another account is "platform@account".
+    """
+    return platform if account in (None, "", DEFAULT_ACCOUNT) else f"{platform}@{account}"
 
 
-def record(video: Path, platform: str, result: dict) -> None:
+def split_key(key: str) -> tuple[str, str]:
+    """("youtube@ChannelA") -> ("youtube", "ChannelA"); ("youtube") -> ("youtube", "default")."""
+    platform, _, account = key.partition("@")
+    return platform, account or DEFAULT_ACCOUNT
+
+
+def published_entry(video: Path, platform: str, account: str | None = None) -> dict | None:
+    return (read_json(published_path(video), {}) or {}).get(entry_key(platform, account))
+
+
+def record(video: Path, platform: str, result: dict, account: str | None = None) -> None:
     path = published_path(video)
     data = read_json(path, {}) or {}
-    data[platform] = {**result, "uploadedAt": now_iso()}
+    extra = {} if entry_key(platform, account) == platform else {"account": account}
+    data[entry_key(platform, account)] = {**result, **extra, "uploadedAt": now_iso()}
     write_json(path, data)
 
 
@@ -219,27 +238,27 @@ def record(video: Path, platform: str, result: dict) -> None:
 MAX_ATTEMPTS = 12  # failed scheduled publications of one video on one platform, the first included
 
 
-def _failures(video: Path, meta: dict, platform: str) -> dict:
+def _failures(video: Path, meta: dict, platform: str, account: str | None = None) -> dict:
     """Entry of attempts.json; empty once the video or its schedule has changed."""
-    entry = (read_json(sibling_path(video, "attempts.json"), {}) or {}).get(platform) or {}
+    entry = (read_json(sibling_path(video, "attempts.json"), {}) or {}).get(entry_key(platform, account)) or {}
     return entry if entry.get("key") == [meta.get("schedule"), file_id(video)] else {}
 
 
-def count_failure(video: Path, meta: dict, platform: str, error: str) -> int:
+def count_failure(video: Path, meta: dict, platform: str, error: str, account: str | None = None) -> int:
     """Records a failed attempt; returns how many there are."""
     path = sibling_path(video, "attempts.json")
     data = read_json(path, {}) or {}
-    count = _failures(video, meta, platform).get("count", 0) + 1
-    data[platform] = {"count": count, "error": error, "at": now_iso(),
+    count = _failures(video, meta, platform, account).get("count", 0) + 1
+    data[entry_key(platform, account)] = {"count": count, "error": error, "at": now_iso(),
                       "key": [meta.get("schedule"), file_id(video)]}
     write_json(path, data)
     return count
 
 
-def clear_failures(video: Path, platform: str) -> None:
+def clear_failures(video: Path, platform: str, account: str | None = None) -> None:
     path = sibling_path(video, "attempts.json")
     data = read_json(path, {}) or {}
-    if data.pop(platform, None) is None:
+    if data.pop(entry_key(platform, account), None) is None:
         return
     if data:
         write_json(path, data)
@@ -247,9 +266,9 @@ def clear_failures(video: Path, platform: str) -> None:
         path.unlink()
 
 
-def gave_up(video: Path, meta: dict, platform: str) -> str | None:
+def gave_up(video: Path, meta: dict, platform: str, account: str | None = None) -> str | None:
     """Last error if the platform reached MAX_ATTEMPTS (the timer leaves it alone), else None."""
-    entry = _failures(video, meta, platform)
+    entry = _failures(video, meta, platform, account)
     return entry["error"] if entry.get("count", 0) >= MAX_ATTEMPTS else None
 
 

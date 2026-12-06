@@ -58,13 +58,19 @@ powershell -ExecutionPolicy Bypass -File tools\deploy\push_video.ps1 videos\2026
 
 - `"schedule"` in `publish.json`: the timer publishes at that time (within 5 min).
   **Without `schedule`, nothing is published automatically**: only by hand with `run.py`.
+- Several channels: the timer publishes on the accounts of `"accounts"` in `publish.json` (the default
+  account of a platform without it), once per account; each one is retried, counted and given up on
+  its own (`attempts.json` keys `youtube@ChannelA`…). The statistics timers collect every account
+  declared in `.env`: the YouTube quota (10,000 units a day) is shared by all channels of the Google
+  Cloud project. After adding an account: `auth_tunnel.ps1 <platform> -Account <name>`, then
+  `selftest.py --online` (one line per account).
 - A platform that fails on a scheduled video is retried every 5 min; the platforms already
   published are skipped. After 12 failed attempts (the first included, counted in `attempts.json`,
   next to `published.json`) it is given up: a last e-mail says so and the web page shows
   `Gave up`. To try again, change `schedule` or send a new render; `run.py <folder>` by hand is never
   limited. To stop the retries earlier, remove `schedule`.
 - TikTok still processing an upload when the run gives up (about 10 min): its id is kept in
-  `pending.json`, next to `published.json`, and the next runs only ask for its status. The video is
+  `pending.json` (`pending.<account>.json` for another account), next to `published.json`, and the next runs only ask for its status. The video is
   sent again if TikTok reports a failure, or after 60 min. These status checks are not counted as
   attempts. To send it again at once, delete `pending.json` (this may give two drafts).
 - TikTok in `inbox` mode: at the scheduled time the video lands as a **draft** in the app; it only

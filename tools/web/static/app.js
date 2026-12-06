@@ -45,13 +45,129 @@ function toast(message, bad = false) {
   toast.timer = setTimeout(() => { box.hidden = true; }, bad ? 9000 : 3500);
 }
 
+// ---------------------------------------------------------------------- accounts
+// The channels shown are the ones ticked in the "Channels" list; the address follows
+// (?youtube=ChannelA,ChannelB&tiktok=ChannelA) without reloading the page, and opening such an address
+// ticks them. The page asks the server for one channel at a time (?only=<platform>, the account in a
+// header) and merges the answers: the figures only count the channels shown.
+// The server checks every request again: what is shown here is only what the user may see.
+const PLATFORMS = ["youtube", "tiktok", "instagram"];
+let selected = {}; // platform -> accounts ticked (in the order of the list)
+let accountInfo = null; // /api/accounts
+let generation = 0; // changes with the selection: an answer for an older one is dropped
+const owner = new Map(); // "platform:id" -> account the video was read on
+
+const channels = () => PLATFORMS.flatMap((p) => (selected[p] || []).map((account) => ({ platform: p, account })));
+const manyOf = (platform) => (selected[platform] || []).length > 1; // then the rows and tiles name the channel
+const scopeFor = (platform, id) => (owner.has(`${platform}:${id}`) ? { [platform]: owner.get(`${platform}:${id}`) } : undefined);
+
+const accountQuery = () => {
+  const query = new URLSearchParams();
+  for (const p of PLATFORMS) if (selected[p]?.[0]) query.set(p, selected[p][0]);
+  return query.size ? `?${query}` : "";
+};
+// a link in a <video> or <img> cannot carry a header: the account goes in the address
+const mediaUrl = (folder, kind) => `/media/${encodeURIComponent(folder)}/${kind}${accountQuery()}`;
+
+async function initAccounts() {
+  accountInfo = await api("/api/accounts");
+  const params = new URLSearchParams(window.location.search);
+  const fromAddress = PLATFORMS.some((p) => params.has(p));
+  let wanted = null; // platform -> names asked
+  if (fromAddress) {
+    wanted = Object.fromEntries(PLATFORMS.map((p) => [p, (params.get(p) || "").split(",").map((n) => n.trim()).filter(Boolean)]));
+  } else {
+    try { wanted = JSON.parse(localStorage.getItem("vs-channels")); } catch { wanted = null; }
+  }
+  for (const p of PLATFORMS) {
+    const list = accountInfo[p].accounts;
+    if (wanted && Array.isArray(wanted[p])) {
+      const names = [];
+      for (const asked of wanted[p]) {
+        const found = list.find((a) => a.name.toLowerCase() === String(asked).toLowerCase());
+        if (found) names.push(found.name);
+        else if (fromAddress) toast(`${NAMES[p]} account "${asked}" is not available.`, true);
+      }
+      selected[p] = list.map((a) => a.name).filter((n) => names.includes(n));
+    } else {
+      // first visit: the default account, or the first one this user may see
+      const first = list.find((a) => a.name === accountInfo[p].default) || list[0];
+      selected[p] = first ? [first.name] : [];
+    }
+  }
+  syncUrl();
+  buildPicker();
+}
+
+function syncUrl() {
+  const asked = Object.fromEntries(PLATFORMS.map((p) => [p, selected[p] || []]));
+  try { localStorage.setItem("vs-channels", JSON.stringify(asked)); } catch { /* private window */ }
+  const url = new URL(window.location.href);
+  for (const p of PLATFORMS) url.searchParams.set(p, asked[p].join(",")); // an empty value: nothing of that platform
+  window.history.replaceState(null, "", url); // the address can be shared; the page stays
+  const names = [...new Set(channels().map((c) => c.account))];
+  document.title = names.length ? `video-studio — ${names.join(" / ")}` : "video-studio";
+  const label = $("chan-label");
+  if (label) label.textContent = names.length ? `Channels: ${names.join(", ")}` : "Channels: none";
+}
+
+function buildPicker() {
+  const box = $("accounts");
+  box.replaceChildren();
+  const groups = PLATFORMS.filter((p) => accountInfo[p].accounts.length);
+  if (groups.length === 0 || channelCount() < 2) return; // nothing to choose from
+  const panel = el("div", { class: "chan-panel" }, groups.map((p) => el("fieldset", {},
+    el("legend", {}, NAMES[p]),
+    accountInfo[p].accounts.map((a) => el("label", { class: "chan" },
+      el("input", {
+        type: "checkbox", checked: (selected[p] || []).includes(a.name),
+        onchange: (e) => toggleChannel(p, a.name, e.target.checked),
+      }),
+      el("span", {}, a.label ? `${a.name} — ${a.label}` : a.name),
+      a.write ? null : el("span", { class: "readonly", title: "You can look, not change" }, "read only"))))));
+  const picker = el("details", { class: "chan-picker" }, el("summary", { id: "chan-label" }, "Channels"), panel);
+  box.append(picker);
+  document.addEventListener("pointerdown", (e) => { if (!picker.contains(e.target)) picker.open = false; });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") picker.open = false; });
+  syncUrl();
+}
+
+const channelCount = () => PLATFORMS.reduce((n, p) => n + accountInfo[p].accounts.length, 0);
+
+let selectionTimer = null;
+function toggleChannel(platform, account, on) {
+  const names = new Set(selected[platform] || []);
+  if (on) names.add(account); else names.delete(account);
+  selected[platform] = accountInfo[platform].accounts.map((a) => a.name).filter((n) => names.has(n));
+  syncUrl();
+  clearTimeout(selectionTimer); // several ticks in a row make one reload
+  selectionTimer = setTimeout(() => resetPage().catch(() => {}), 300);
+}
+
+async function resetPage() {
+  generation += 1;
+  if ($("dialog").open) $("dialog").close();
+  hideTip();
+  // nothing of the previous selection must stay on screen
+  data = null; watch = null; openComments = null; audiences.clear(); owner.clear();
+  reports = null; reportsError = null; perf = null; details.clear(); drafts.clear();
+  for (const id of ["tiles", "list", "errors", "pending", "next"]) $(id).replaceChildren();
+  $("updated").textContent = "Loading…";
+  await start();
+}
+
 // ------------------------------------------------------------------------- API
-async function api(path, body) {
+// scope: the account to use for some platforms ({youtube: "ChannelA"}); otherwise the first one ticked
+async function api(path, body, scope) {
   const options = { redirect: "manual", headers: {} };
   if (body !== undefined) {
     options.method = "POST";
     options.headers = { "Content-Type": "application/json", "X-VS-Request": "1" };
     options.body = JSON.stringify(body);
+  }
+  for (const p of PLATFORMS) {
+    const account = scope?.[p] ?? selected[p]?.[0];
+    if (account) options.headers[`X-VS-Account-${p}`] = account;
   }
   const res = await fetch(path, options);
   if (res.type === "opaqueredirect" || res.status === 401) {
@@ -82,13 +198,55 @@ async function guard(button, action) {
   }
 }
 
+// one request per channel ticked, then one page: videos by folder, each row tagged with its account
 async function load(refresh) {
-  data = await api(`/api/dashboard?refresh=${refresh}`);
+  const mine = generation;
+  const parts = await Promise.all(channels().map(async (c) =>
+    ({ c, d: await api(`/api/dashboard?refresh=${refresh}&only=${c.platform}`, undefined, { [c.platform]: c.account }) })));
+  if (mine !== generation) return; // the selection changed meanwhile
+  data = mergeDashboards(parts);
   render();
 }
 
+function mergeDashboards(parts) {
+  const merged = { collected_at: null, errors: [], totals: [], accounts: [], pending: [], comments_total: 0, videos: [] };
+  const byFolder = new Map();
+  for (const { c, d } of parts) {
+    const label = manyOf(c.platform) ? `${NAMES[c.platform]} ${c.account}` : null;
+    if (d.collected_at && (!merged.collected_at || d.collected_at < merged.collected_at)) merged.collected_at = d.collected_at;
+    merged.errors.push(...d.errors.map((e) => (label ? `${label}: ${e}` : e)));
+    if (d.totals[c.platform]) merged.totals.push({ ...c, t: d.totals[c.platform] });
+    if (d.accounts[c.platform]) merged.accounts.push({ ...c, a: d.accounts[c.platform] });
+    merged.pending.push(...d.pending.map((x) => ({ ...x, account: c.account })));
+    merged.comments_total += d.comments_total || 0;
+    for (const item of d.videos) {
+      const rows = item.platforms.filter((r) => r.platform === c.platform).map((r) => ({ ...r, account: c.account }));
+      if (!rows.length) continue;
+      for (const r of rows) if (r.id) owner.set(`${r.platform}:${r.id}`, c.account);
+      const known = byFolder.get(item.folder);
+      if (known) {
+        known.platforms.push(...rows);
+        known.youtube_id = known.youtube_id || item.youtube_id;
+      } else {
+        const video = { ...item, platforms: rows };
+        byFolder.set(item.folder, video);
+        merged.videos.push(video);
+      }
+    }
+  }
+  if (parts.length > 1) merged.videos.sort((a, b) => String(b.folder).localeCompare(String(a.folder))); // newest first, as the server
+  return merged;
+}
+
 async function loadWatch() {
-  watch = await api("/api/youtube/analytics");
+  const mine = generation;
+  const result = { available: false, reason: "YouTube is not shown.", videos: {} };
+  for (const account of selected.youtube || []) {
+    const w = await api("/api/youtube/analytics?only=youtube", undefined, { youtube: account });
+    if (w.available) { result.available = true; Object.assign(result.videos, w.videos); } else if (!result.available) result.reason = w.reason;
+  }
+  if (mine !== generation) return;
+  watch = (selected.youtube || []).length ? result : null;
   render();
 }
 
@@ -190,15 +348,19 @@ function detailed(node, key, build, { hoverOnly = false, delay = 0 } = {}) {
   return node;
 }
 
-let audience = null; // YouTube audience, read when first asked for
-let audienceAsked = 0;
+const audiences = new Map(); // account -> { at, result }: YouTube audience, read when first asked for
 
-function withAudience(content) {
-  if (Date.now() - audienceAsked > 600000 || (audience && !audience.available && Date.now() - audienceAsked > 60000)) {
-    audienceAsked = Date.now();
-    api("/api/youtube/audience").then((result) => { audience = result; if (tip) fillTip(); })
-      .catch((e) => { audience = { available: false, reason: e.message }; if (tip) fillTip(); });
+function withAudience(content, account) {
+  const known = audiences.get(account);
+  if (!known || Date.now() - known.at > (known.result?.available === false ? 60000 : 600000)) {
+    const mine = generation;
+    const entry = { at: Date.now(), result: known?.result };
+    audiences.set(account, entry);
+    const store = (result) => { if (mine === generation) { entry.result = result; if (tip) fillTip(); } };
+    api("/api/youtube/audience?only=youtube", undefined, { youtube: account }).then(store)
+      .catch((e) => store({ available: false, reason: e.message }));
   }
+  const audience = audiences.get(account)?.result;
   if (!audience) return el("p", { class: "muted" }, "Loading…");
   if (!audience.available) return el("p", { class: "muted" }, audience.reason);
   return [content(audience), el("p", { class: "muted" },
@@ -255,8 +417,8 @@ function ageBars(rows) {
 
 const countryBars = (rows) => bars(rows.map((r) => [countryName(r.country), r.views, num(r.views)]));
 
-function subscriberDetails() {
-  return [tipHead("Subscribers", "YouTube channel", "youtube"), withAudience((a) => [
+function subscriberDetails(account) {
+  return [tipHead("Subscribers", `YouTube channel ${account}`, "youtube"), withAudience((a) => [
     heading("Gained and lost"),
     a.changes.length ? table(["Day", "Gained", "Lost"],
       a.changes.map((d) => [when(d.day), num(d.subscribersGained), num(d.subscribersLost)])) : nothing("No change recorded yet."),
@@ -266,15 +428,15 @@ function subscriberDetails() {
     heading("Who"),
     a.names === null ? nothing("Not available.") : a.names.length ? el("p", {}, a.names.join(", "))
       : nothing("YouTube only names the subscribers whose subscriptions are public: none of yours."),
-  ])];
+  ], account)];
 }
 
-function viewerDetails() {
-  return [tipHead("Who watches", "YouTube channel", "youtube"), withAudience((a) => [
+function viewerDetails(account) {
+  return [tipHead("Who watches", `YouTube channel ${account}`, "youtube"), withAudience((a) => [
     heading("Age and gender of viewers"), ageBars(a.viewers),
     heading("Countries, in views"),
     a.countries?.length ? countryBars(a.countries) : nothing("No data yet."),
-  ])];
+  ], account)];
 }
 
 function followerDetails(a) {
@@ -326,7 +488,7 @@ function platformRow(video, p) {
   const statsButton = () => el("button", { type: "button", onclick: () => showPerformance(video, p) }, "Stats");
   if (p.platform === "youtube" && p.id) {
     actions.append(
-      el("button", { type: "button", onclick: () => showComments(p.id, p.title || video.title) },
+      el("button", { type: "button", onclick: () => showComments(p.id, p.title || video.title, p.account) },
         `Comments (${num(p.comments)})`,
         p.pending ? el("span", { class: "count" }, `${p.pending} to answer`) : null),
       statsButton(),
@@ -340,6 +502,7 @@ function platformRow(video, p) {
   return el("div", { class: hasDetails(p) ? "row" : "row light" },
     platformName(video, p),
     el("div", { class: "vis" }, el("span", { class: `badge ${p.state}` }, p.label),
+      manyOf(p.platform) ? el("span", { class: "muted" }, p.account) : null,
       p.detail ? el("span", { class: "muted" }, p.detail) : null),
     stats || el("div", {}),
     actions);
@@ -363,7 +526,7 @@ function sources(video) {
     if (row) list.push({ name: platform, label: NAMES[platform], row, url: embed.url(encodeURIComponent(row.id)) });
   }
   if (video.files?.video) {
-    list.push({ name: "file", label: "Server file", url: `/media/${encodeURIComponent(video.folder)}/video` });
+    list.push({ name: "file", label: "Server file", url: mediaUrl(video.folder, "video") });
   }
   return list;
 }
@@ -371,7 +534,7 @@ function sources(video) {
 function thumbnail(video) {
   let src = null;
   if (video.youtube_id) src = `https://i.ytimg.com/vi/${encodeURIComponent(video.youtube_id)}/mqdefault.jpg`;
-  else if (video.files?.thumbnail) src = `/media/${encodeURIComponent(video.folder)}/thumbnail`;
+  else if (video.files?.thumbnail) src = mediaUrl(video.folder, "thumbnail");
   if (!src && !sources(video).length) return null;
   const wide = video.platforms.map((p) => p.ratio).find(Boolean) >= 1;
   return el("button", { type: "button", class: wide ? "thumb" : "thumb tall", "aria-label": `Play ${video.title}`, onclick: () => showPlayer(video) },
@@ -450,7 +613,7 @@ function showPlayer(video, chosen) {
   if (source?.name === "file") {
     element = el("video", {
       class: "player", controls: true, autoplay: true, playsinline: true, src: source.url,
-      poster: video.files.thumbnail ? `/media/${encodeURIComponent(video.folder)}/thumbnail` : null,
+      poster: video.files.thumbnail ? mediaUrl(video.folder, "thumbnail") : null,
       onerror: () => toast("The browser cannot play this file.", true),
       onloadedmetadata: (e) => { // the file knows its exact proportions
         if (playing?.element !== e.target || !e.target.videoHeight) return;
@@ -579,18 +742,20 @@ function render() {
   $("updated").textContent = data.collected_at ? `Counters of ${when(data.collected_at)}` : "No collection yet";
   $("errors").replaceChildren(...data.errors.map((e) => el("div", { class: "warn" }, e)));
   const tiles = [];
-  for (const [platform, t] of Object.entries(data.totals)) {
-    const node = counter(`${NAMES[platform]} views`, num(t.views), `${t.videos} video(s) · ${num(t.likes)} likes`, t.delta24);
+  const named = (platform, account, text) => (manyOf(platform) ? `${NAMES[platform]} ${account} ${text}` : `${NAMES[platform]} ${text}`);
+  for (const { platform, account, t } of data.totals) {
+    const node = counter(named(platform, account, "views"), num(t.views), `${t.videos} video(s) · ${num(t.likes)} likes`, t.delta24);
     node.classList.add("views");
-    tiles.push(platform === "youtube" ? detailed(node, "viewers", viewerDetails) : node);
+    tiles.push(platform === "youtube" ? detailed(node, `viewers ${account}`, () => viewerDetails(account)) : node);
   }
-  for (const [platform, a] of Object.entries(data.accounts)) {
+  for (const { platform, account, a } of data.accounts) {
     const youtube = platform === "youtube"; // subscribers; no "following" or account likes
-    const node = counter(`${NAMES[platform]} ${youtube ? "subscribers" : "followers"}`, num(a.followers),
+    const node = counter(named(platform, account, youtube ? "subscribers" : "followers"), num(a.followers),
       youtube ? `${num(a.videos)} public video(s)` : `following ${num(a.following)} · ${num(a.likes)} likes in total`, a.delta24);
-    tiles.push(detailed(node, platform, youtube ? subscriberDetails : () => followerDetails(a)));
+    tiles.push(detailed(node, `${platform} ${account}`, youtube ? () => subscriberDetails(account) : () => followerDetails(a)));
   }
-  tiles.push(counter("Comments to answer", num(data.pending.length), `YouTube · out of ${num(data.comments_total)} collected`));
+  if (!channels().length) tiles.push(el("p", { class: "muted" }, "No channel ticked: open the Channels list."));
+  else if ((selected.youtube || []).length) tiles.push(counter("Comments to answer", num(data.pending.length), `YouTube · out of ${num(data.comments_total)} collected`));
   if (tip && !tiles.some((t) => t.classList.contains("detailed"))) hideTip();
   $("tiles").replaceChildren(...tiles);
   renderList();
@@ -603,9 +768,9 @@ function renderPending() {
   const items = data.pending.map((c) => el("article", {},
     el("div", { class: "muted" }, c.video_title),
     commentBlock(c, { likes: c.likes }),
-    replyBox(c.id, "", async () => { await load("cached"); renderPending(); }),
+    replyBox(c.id, "", async () => { await load("cached"); renderPending(); }, c.account),
     el("div", { class: "actions" },
-      el("button", { type: "button", onclick: () => showComments(c.video_id, c.video_title) }, "See the whole thread"),
+      el("button", { type: "button", onclick: () => showComments(c.video_id, c.video_title, c.account) }, "See the whole thread"),
       link(c.url, "Open on YouTube"))));
   $("pending").replaceChildren(...(items.length ? items : [el("p", { class: "muted" }, "No comment waiting for an answer.")]),
     el("p", { class: "muted" }, "TikTok comments are not listed: the TikTok API does not give access to them."));
@@ -621,7 +786,7 @@ function commentBlock(c, extra = {}) {
     el("div", { class: "ctext" }, c.text));
 }
 
-function replyBox(threadId, prefill, after) {
+function replyBox(threadId, prefill, after, account) {
   const area = el("textarea", { rows: 2, maxlength: 10000, placeholder: "Public reply…", "data-thread": threadId });
   area.value = drafts.get(threadId) ?? prefill;
   area.addEventListener("input", () => {
@@ -634,7 +799,7 @@ function replyBox(threadId, prefill, after) {
     const text = area.value.trim();
     if (!text) { toast("Type a reply first.", true); return; }
     guard(send, async () => {
-      await api(`/api/youtube/comments/${encodeURIComponent(threadId)}/reply`, { text });
+      await api(`/api/youtube/comments/${encodeURIComponent(threadId)}/reply`, { text }, { youtube: account });
       drafts.delete(threadId);
       area.value = "";
       area.blur();
@@ -654,7 +819,7 @@ function ownActions(comment, node) {
     area.value = comment.text;
     const save = el("button", { type: "button", class: "primary" }, "Save");
     save.addEventListener("click", () => guard(save, async () => {
-      await api(`/api/youtube/comments/${encodeURIComponent(comment.id)}/edit`, { text: area.value });
+      await api(`/api/youtube/comments/${encodeURIComponent(comment.id)}/edit`, { text: area.value }, { youtube: openComments?.account });
       toast("Comment updated.");
       await reloadComments();
     }));
@@ -665,7 +830,7 @@ function ownActions(comment, node) {
   const remove = (e) => {
     if (!window.confirm(`Delete your comment permanently?\n\n${comment.text}`)) return;
     guard(e.currentTarget, async () => {
-      await api(`/api/youtube/comments/${encodeURIComponent(comment.id)}/delete`, {});
+      await api(`/api/youtube/comments/${encodeURIComponent(comment.id)}/delete`, {}, { youtube: openComments?.account });
       toast("Comment deleted.");
       await reloadComments();
     });
@@ -677,7 +842,7 @@ function ownActions(comment, node) {
 
 function threadBlock(thread) {
   const box = thread.can_reply
-    ? replyBox(thread.id, "", reloadComments)
+    ? replyBox(thread.id, "", reloadComments, openComments?.account)
     : el("div", { class: "muted" }, "Replies are closed on this thread.");
   const replies = thread.replies.map((r) => {
     const node = ownActions(r, commentBlock(r));
@@ -705,7 +870,7 @@ function threadBlock(thread) {
 async function reloadComments() {
   const current = openComments;
   if (!current) return;
-  const result = await api(`/api/youtube/videos/${encodeURIComponent(current.videoId)}/comments`);
+  const result = await api(`/api/youtube/videos/${encodeURIComponent(current.videoId)}/comments`, undefined, { youtube: current.account });
   if (openComments !== current) return; // the dialog moved on while loading
   const content = [
     el("div", { class: "actions" }, el("button", { type: "button", onclick: (e) => guard(e.currentTarget, reloadComments) }, "Reload"),
@@ -729,8 +894,8 @@ function openDialog(title, ...content) {
   if (!$("dialog").open) $("dialog").showModal();
 }
 
-function showComments(videoId, title) {
-  openComments = { videoId };
+function showComments(videoId, title, account) {
+  openComments = { videoId, account: account ?? owner.get(`youtube:${videoId}`) };
   openDialog(`Comments — ${title}`, el("p", { class: "muted" }, "Loading…"));
   reloadComments().catch((e) => {
     $("dbody").replaceChildren(el("div", { class: "warn" }, e.message));
@@ -756,7 +921,8 @@ function select(options, value) {
 const VISIBILITY = [["public", "Public"], ["unlisted", "Unlisted (link only)"], ["private", "Private"]];
 
 async function editVideo(id) {
-  const v = await api(`/api/youtube/videos/${encodeURIComponent(id)}`);
+  const scope = scopeFor("youtube", id);
+  const v = await api(`/api/youtube/videos/${encodeURIComponent(id)}`, undefined, scope);
   openComments = null;
   const title = el("input", { type: "text", maxlength: 100, value: v.title });
   const description = el("textarea", { rows: 8, maxlength: 5000 });
@@ -775,7 +941,7 @@ async function editVideo(id) {
       if (title.value !== v.title) changes.title = title.value;
       if (description.value !== v.description) changes.description = description.value;
       if (privacy.value !== v.privacy) changes.privacy = privacy.value;
-      await api(`/api/youtube/videos/${encodeURIComponent(id)}`, changes);
+      await api(`/api/youtube/videos/${encodeURIComponent(id)}`, changes, scope);
       $("dialog").close();
       toast("Saved on YouTube.");
       await load("cached");
@@ -1075,11 +1241,15 @@ setInterval(() => {
   if (!document.hidden && !$("dialog").open) load("auto").then(loadWatch).then(loadReports).catch(() => {});
 }, 300000);
 
+function start() {
+  return guard(null, async () => {
+    await load("cached"); // immediate display of the last known values…
+    loadReports().catch(() => {}); // …with the verdicts from the last reading of YouTube Analytics…
+    await load("auto"); // …then fresh ones
+    await loadWatch();
+    await loadReports();
+  });
+}
+
 guard(null, showVersion);
-guard(null, async () => {
-  await load("cached"); // immediate display of the last known values…
-  loadReports().catch(() => {}); // …with the verdicts from the last reading of YouTube Analytics…
-  await load("auto"); // …then fresh ones
-  await loadWatch();
-  await loadReports();
-});
+guard(null, initAccounts).then(start);

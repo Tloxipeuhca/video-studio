@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "web"))
 import server  # noqa: E402
 import studio  # noqa: E402
 import collect  # noqa: E402
+import watch  # noqa: E402
 from common import PublishError  # noqa: E402
 
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
@@ -126,7 +127,7 @@ def project(tmp_path, monkeypatch):
 
 # -------------------------------------------------------------------- dashboard
 def test_dashboard(project):
-    data = studio.build_dashboard(collect.read_json(collect.STATS / "latest.json"), [],
+    data = studio.build_dashboard(collect.load_state(), [],
                                   collect.local_videos(), NOW)
     [item] = data["videos"]
     rows = {r["platform"]: r for r in item["platforms"]}
@@ -138,7 +139,7 @@ def test_dashboard(project):
 
 
 def test_dashboard_keeps_unmatched_videos(project):
-    state = collect.read_json(collect.STATS / "latest.json")
+    state = collect.load_state()
     state["videos"].append({"platform": "youtube", "id": "zz", "title": "Elsewhere", "privacy": "unlisted",
                             "views": 1, "likes": 0, "comments": 0, "shares": None, "published": "2026-01-01"})
     data = studio.build_dashboard(state, [], collect.local_videos(), NOW)
@@ -157,9 +158,9 @@ def test_failed_platform_keeps_previous_values(project, monkeypatch):
     def broken(*args, **kwargs):
         raise RuntimeError("down")
     monkeypatch.setattr(collect, "youtube_collect", broken)
-    monkeypatch.setattr(collect, "youtube_account", lambda svc=None: pytest.fail("YouTube is down"))
-    monkeypatch.setattr(collect, "tiktok_collect", lambda: [])
-    monkeypatch.setattr(collect, "tiktok_account", lambda: {"followers": 1, "following": 0, "likes": 0, "videos": 0})
+    monkeypatch.setattr(collect, "youtube_account", lambda svc=None, account=None: pytest.fail("YouTube is down"))
+    monkeypatch.setattr(collect, "tiktok_collect", lambda account=None: [])
+    monkeypatch.setattr(collect, "tiktok_account", lambda account=None: {"followers": 1, "following": 0, "likes": 0, "videos": 0})
     state = collect.collect(history=False)
     assert state["failed"] == ["youtube"] and state["videos"][0]["stale"]
     assert state["comments"][0]["id"] == "c1"
@@ -174,14 +175,14 @@ def test_comments_live_and_pending_updated(project):
     result = studio.Studio(lambda: yt).comments("yt1")
     [thread] = result["threads"]
     assert thread["answered"] and thread["replies"][0]["mine"] and not thread["comment"]["mine"]
-    assert collect.read_json(collect.STATS / "latest.json")["comments"][0]["answered"]
+    assert collect.load_state()["comments"][0]["answered"]
 
 
 def test_reply_marks_answered(project):
     yt = FakeYouTube()
     assert studio.Studio(lambda: yt).reply("c1", " Merci 🙏 ") == {"id": "c1.new"}
     assert yt.calls[0][1]["body"]["snippet"] == {"parentId": "c1", "textOriginal": "Merci 🙏"}
-    assert collect.read_json(collect.STATS / "latest.json")["comments"][0]["answered"]
+    assert collect.load_state()["comments"][0]["answered"]
 
 
 def test_only_own_comments_can_be_changed(project):
@@ -211,7 +212,7 @@ def test_update_video_visibility_cancels_schedule(project):
     studio.Studio(lambda: yt).update_video("yt1", {"privacy": "public"})
     status = yt.calls[0][1]["body"]["status"]
     assert status == {"privacyStatus": "public", "embeddable": True}
-    assert collect.read_json(collect.STATS / "latest.json")["videos"][0]["privacy"] == "public"
+    assert collect.load_state()["videos"][0]["privacy"] == "public"
 
 
 def test_update_video_unchanged_visibility_keeps_schedule(project):
@@ -223,7 +224,7 @@ def test_update_video_unchanged_visibility_keeps_schedule(project):
 def test_update_video_refuses_other_channels(project):
     yt = FakeYouTube()
     yt.video["snippet"]["channelId"] = "UCother"
-    with pytest.raises(PublishError, match="your channel"):
+    with pytest.raises(PublishError, match="not found on"):
         studio.Studio(lambda: yt).update_video("yt1", {"title": "x"})
 
 
@@ -340,7 +341,7 @@ def test_changes_need_cross_site_protection(web):
 
 def test_dev_mode_only_for_localhost():
     auth = server.Auth(None, dev=True)
-    assert auth.check({"Host": "127.0.0.1:8235"})[0] == "dev"
+    assert auth.check({"Host": "127.0.0.1:8235"})[0] == server.DEV_USER
     assert auth.check({"Host": "evil.example.com:8235"})[0] is None
 
 
@@ -349,8 +350,8 @@ LAN = {"X-VS-Proxy-Secret": "s3cret", "X-VS-Access": "lan", "Host": "videos.loca
 
 def test_local_access():
     auth = server.Auth("s3cret", "alice", "videos.example.com", local_host="videos.local")
-    assert auth.check(LAN)[0] == "lan"
-    assert auth.check(LAN | {"Host": "videos.local:443"})[0] == "lan"
+    assert auth.check(LAN)[0] == server.LAN_USER
+    assert auth.check(LAN | {"Host": "videos.local:443"})[0] == server.LAN_USER
     assert auth.check(LAN | {"X-VS-Proxy-Secret": "wrong"})[0] is None
     assert auth.check(LAN | {"Host": "videos.example.com"})[0] is None       # public name: sign-in
     assert auth.check(LAN | {"X-VS-Access": "sso"})[0] is None
@@ -399,7 +400,7 @@ def test_analytics(project):
     assert summary["available"] and summary["videos"]["yt1"] == {
         "views": 100, "averageViewPercentage": 72.5, "endRatio": 0.4,
         "hookRatio": None, "drop": None, "relative": None}  # no duration known for this video
-    assert collect.read_json(collect.STATS / "analytics.json")["videos"] == summary["videos"]
+    assert watch.load_snapshot()["videos"] == summary["videos"]
     detail = app.analytics("yt1")
     assert detail["endRatio"] == 0.4 and detail["sources"][0]["insightTrafficSourceType"] == "SHORTS"
     assert detail["viewers"] == [{"ageGroup": "age25-34", "gender": "male", "viewerPercentage": 60.0}]
@@ -407,7 +408,7 @@ def test_analytics(project):
     app.analytics("yt1")
     assert len(fake.queries) == count  # cached
     assert all(q["ids"] == "channel==MINE" and q["filters"] == "video==yt1" for q in fake.queries)
-    with pytest.raises(PublishError, match="your channel"):
+    with pytest.raises(PublishError, match="not found on"):
         app.analytics("other")
 
 
@@ -477,6 +478,8 @@ def test_edit_json(project):
     ({"video": "output/missing.mp4"}, "not found"),
     ({"youtube": {"privacy": "everyone"}}, "privacy"),
     ({"schedule": "soon"}, "schedule"),
+    ({"accounts": {"vimeo": "A"}}, "accounts"),
+    ({"accounts": {"youtube": 3}}, "accounts"),
 ])
 def test_edit_json_refused(project, change, message):
     app = studio.Studio()
@@ -580,7 +583,7 @@ def test_youtube_subscribers_with_their_change(project, monkeypatch):
     counters = collect.youtube_account(FakeChannel())
     assert counters == {"followers": 12, "videos": 3, "views": 2100}
     history = [{"ts": "2026-11-28T10:00:00+00:00", "platform": "youtube", "id": "@account", "followers": 7}]
-    state = collect.read_json(collect.STATS / "latest.json") | {
+    state = collect.load_state() | {
         "collected_at": "2026-11-29T11:00:00+00:00", "accounts": {"youtube": counters}}
     history.append({"ts": state["collected_at"], "platform": "youtube", "id": "@account"} | counters)
     data = studio.build_dashboard(state, history, collect.local_videos(), NOW)
@@ -617,7 +620,7 @@ def test_audience(project):
 
 
 def test_follower_history(project):
-    state = collect.read_json(collect.STATS / "latest.json") | {"accounts": {"tiktok": {"followers": 4}}}
+    state = collect.load_state() | {"accounts": {"tiktok": {"followers": 4}}}
     history = [{"ts": f"2026-11-2{d}T10:00:00+00:00", "platform": "tiktok", "id": "@account", "followers": n}
                for d, n in ((7, 1), (8, 4))]
     account = studio.build_dashboard(state, history, collect.local_videos(), NOW)["accounts"]["tiktok"]
@@ -627,12 +630,12 @@ def test_follower_history(project):
 # ----------------------------------------------------------- figures per video
 def test_tiktok_length_reaches_the_page(project, monkeypatch):
     import tiktok
-    monkeypatch.setattr(tiktok, "api", lambda path, body=None: {"videos": [
+    monkeypatch.setattr(tiktok, "api", lambda path, body=None, account=None: {"videos": [
         {"id": 7, "title": "Be a hero", "create_time": 1795000000, "share_url": "https://t/7?utm_source=k",
          "view_count": 5, "duration": 23, "width": 1080, "height": 1920}], "has_more": False})
     [video] = collect.tiktok_collect()
     assert video["duration"] == 23 and video["ratio"] == 0.5625 and video["url"] == "https://t/7"
-    state = collect.read_json(collect.STATS / "latest.json")
+    state = collect.load_state()
     state["videos"].append(video | {"folder": project.name})
     data = studio.build_dashboard(state, [], collect.local_videos(), NOW)
     row = next(r for r in data["videos"][0]["platforms"] if r["platform"] == "tiktok")
@@ -646,11 +649,11 @@ def test_failed_call_keeps_the_subscribers(project, monkeypatch):
 
     def broken(*args, **kwargs):
         raise Refused("<HttpError 500 when requesting https://example.com/very/long/url>")
-    state = collect.read_json(collect.STATS / "latest.json") | {"accounts": {"youtube": {"followers": 2}}}
+    state = collect.load_state() | {"accounts": {"youtube": {"followers": 2}}}
     collect.write_state(state)
     monkeypatch.setattr(collect, "youtube_collect", broken)
-    monkeypatch.setattr(collect, "tiktok_collect", lambda: [])
-    monkeypatch.setattr(collect, "tiktok_account", lambda: {"followers": 1, "following": 0, "likes": 0, "videos": 0})
+    monkeypatch.setattr(collect, "tiktok_collect", lambda account=None: [])
+    monkeypatch.setattr(collect, "tiktok_account", lambda account=None: {"followers": 1, "following": 0, "likes": 0, "videos": 0})
     result = collect.collect()
     assert result["errors"] == ["YouTube: HTTP 500: Internal error encountered."]
     assert result["accounts"]["youtube"] == {"followers": 2, "stale": True}

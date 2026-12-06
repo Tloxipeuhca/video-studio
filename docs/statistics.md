@@ -132,17 +132,30 @@ Until then, the page shows "scope missing" messages. `video.list` returns public
 
 ## Files (on the server, `stats/`, excluded from Git)
 
+Every account has its own folder, `stats/<platform>/<account>/` (for example
+`stats/youtube/ChannelA/`; the original account is `default`). Nothing is added up across accounts:
+the page of a channel only shows that channel, and its medians and verdicts are computed from its own
+videos.
+
 | File | Content |
 |---|---|
-| `history.jsonl` | one line per video and per collection (timestamp, counters): the basis of the changes |
-| `latest.json` | last full state: videos, counters, comments, errors |
-| `index.html` | the summary page |
-| `analytics.json` | last reading of YouTube Analytics, used by the verdicts |
-| `studio.json` | figures typed on the web page from TikTok Studio (TikTok's API gives no watch figure) |
-| `RETOURS.md` | lessons for the next video |
+| `<platform>/<account>/history.jsonl` | one line per video and per collection (timestamp, counters): the basis of the changes |
+| `<platform>/<account>/latest.json` | last full state: videos, counters, comments, errors |
+| `youtube/<account>/analytics.json` | last reading of YouTube Analytics, used by the verdicts |
+| `<platform>/<account>/studio.json` | figures typed on the web page from TikTok Studio (TikTok's API gives no watch figure) |
+| `index.html` | the summary page of the default accounts |
+| `RETOURS.md` | lessons for the next video (default accounts); `RETOURS.youtube-ChannelA.md` for another account (several platforms: `RETOURS.youtube-ChannelA.tiktok-ChannelA.md`; one account per platform in a file) |
 
-Server commands: `.venv/bin/python tools/stats/collect.py` (collect + page), `--render` (page only,
+Files written before accounts existed (`stats/latest.json`, `history.jsonl`, `analytics.json`,
+`studio.json`) are moved to the `default` folders the first time `collect.py`, `feedback.py` or the web
+page runs, and kept in `stats/before-accounts/`. `collect.py --migrate` does only that.
+
+Server commands: `.venv/bin/python tools/stats/collect.py` (collect every account + page of the default
+accounts), `--account youtube=ChannelA` (only this account, repeatable), `--render` (page only,
 no network call), `--no-comments`, `--recent` (counters of the videos under 72 h only). Timer logs: `journalctl --user -u video-studio-stats -n 20`.
+
+Lessons of another account: `pull_feedback.ps1 -Account youtube=ChannelA` (or
+`feedback.py --account youtube=ChannelA`); replies: `reply.py --account ChannelA --list`.
 
 ## Quotas
 

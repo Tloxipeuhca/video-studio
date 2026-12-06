@@ -11,6 +11,11 @@
    scripts.
 4. Tell what this video will do differently, and note it in its `SUIVI.md`.
 
+If the video goes to another channel (`"accounts"` in its `publish.json`), fetch and read the lessons of
+that channel: `pull_feedback.ps1 -Account youtube=<name>` writes `videos\RETOURS.youtube-<name>.md` (two platforms on other accounts:
+`RETOURS.youtube-<name>.tiktok-<name>.md`). Each
+channel has its own figures and medians; do not mix them.
+
 The advice comes from rules on a few videos: leads to test, not proven rules.
 
 ## Series episodes

@@ -124,14 +124,16 @@ def youtube_videos(state: dict) -> tuple[list[str], dict[str, float | None]]:
     return [v["id"] for v in videos], {v["id"]: v.get("duration") for v in videos}
 
 
-def save_snapshot(videos: dict) -> None:
-    """Atomic, like latest.json: the web page and the command line may use it at the same time."""
-    collect.STATS.mkdir(exist_ok=True)
-    tmp = collect.STATS / f"analytics.json.{os.getpid()}.{threading.get_ident()}.tmp"
-    tmp.write_text(json.dumps({"fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                               "videos": videos}), encoding="utf-8")
-    os.replace(tmp, collect.STATS / "analytics.json")
+def save_snapshot(videos: dict, account: str | None = None) -> None:
+    """Atomic, like latest.json: the web page and the command line may use it at the same time.
+
+    Kept with the YouTube account it was read for (stats/youtube/<account>/analytics.json).
+    """
+    account = collect.scope_of({"youtube": account})["youtube"]
+    collect.write_slice_json("youtube", account, "analytics.json", {
+        "fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "videos": videos})
 
 
-def load_snapshot() -> dict:
-    return read_json(collect.STATS / "analytics.json", {}) or {}
+def load_snapshot(account: str | None = None) -> dict:
+    account = collect.scope_of({"youtube": account})["youtube"]
+    return collect.read_slice_json("youtube", account, "analytics.json")

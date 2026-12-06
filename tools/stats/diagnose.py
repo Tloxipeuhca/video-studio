@@ -93,9 +93,23 @@ def segment_of(segments: list[dict], start: float, end: float) -> str | None:
     return best if best is not None and covered[best] > 0 else None
 
 
-def load_studio() -> dict:
-    """Figures typed from TikTok Studio and YouTube Studio: "platform:id" -> field -> value, views, date."""
-    return read_json(collect.STATS / "studio.json", {}) or {}
+def load_studio(scope: dict | None = None) -> dict:
+    """Figures typed from TikTok Studio and YouTube Studio: "platform:id" -> field -> value, views, date.
+
+    Those of the accounts of the scope (stats/<platform>/<account>/studio.json).
+    """
+    scope = collect.scope_of(scope)
+    typed = {}
+    for platform in collect.STAT_PLATFORMS:
+        typed |= collect.read_slice_json(platform, scope[platform], "studio.json")
+    return typed
+
+
+def save_studio(platform: str, figures: dict, scope: dict | None = None) -> None:
+    """Writes the figures of one platform (the other one is left alone)."""
+    account = collect.scope_of(scope)[platform]
+    collect.write_slice_json(platform, account, "studio.json",
+                             {k: v for k, v in figures.items() if k.split(":", 1)[0] == platform}, indent=1)
 
 
 # ------------------------------------------------------------------ one video

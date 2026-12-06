@@ -23,7 +23,7 @@ def server(monkeypatch):
     """Fake TikTok: "status" is what every status request answers, "uploads" counts the uploads."""
     state = {"status": "PROCESSING_UPLOAD", "uploads": 0}
 
-    def api(path, body=None):
+    def api(path, body=None, account=None):
         if path.endswith("init/"):
             state["uploads"] += 1
             return {"publish_id": f"v_{state['uploads']}", "upload_url": "https://upload.invalid"}

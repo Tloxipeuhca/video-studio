@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import contextlib
 import os
 import re
 import sys
@@ -19,12 +20,13 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "publish"))
 sys.path.insert(0, str(ROOT / "tools" / "stats"))
 
+import accounts  # noqa: E402
 import collect  # noqa: E402
 import diagnose  # noqa: E402
 import reply  # noqa: E402
 import watch  # noqa: E402
 from caption import HASHTAG, limit_hashtags  # noqa: E402
-from common import (MAX_ATTEMPTS, PublishError, caption_for, log, parse_schedule,  # noqa: E402
+from common import (MAX_ATTEMPTS, PublishError, caption_for, entry_key, log, parse_schedule,  # noqa: E402
                     read_json, lock_path, single_instance)
 from render import ACCOUNT_ID, delta_24h, hourly_views, series  # noqa: E402
 from watch import end_ratio, report_rows  # noqa: E402,F401
@@ -216,6 +218,8 @@ def build_dashboard(state: dict, history: list[dict], local: list[dict], now: da
             entry = published.get(platform)
             if platform == "instagram" and not entry:
                 continue
+            if platform not in lv.get("targets", ("youtube", "tiktok", "instagram")) and not entry and not videos:
+                continue  # this video does not go to the account shown
             for video in videos or [None]:
                 rows.append(platform_row(platform, entry, video, meta,
                                          platform in lv.get("gave_up", ())))
@@ -226,7 +230,8 @@ def build_dashboard(state: dict, history: list[dict], local: list[dict], now: da
             "folder": lv["folder"], "title": lv["title"] or lv["folder"], "youtube_id": youtube_id,
             "date": min(dates) if dates else (meta.get("schedule") or lv["folder"][:10]),
             "schedule": meta.get("schedule"), "tiktok_caption": text,
-            "unpublished": any(not published.get(p) for p in TIMER_PLATFORMS),
+            "unpublished": any(not published.get(p) for p in TIMER_PLATFORMS
+                               if p in lv.get("targets", TIMER_PLATFORMS)),
             "platforms": rows})
     for v in orphans:
         items.append({
@@ -324,6 +329,10 @@ def check_meta(meta, folder: Path, current: dict) -> None:
     for key in ("tags", "hashtags"):
         if key in meta and not (isinstance(meta[key], list) and all(isinstance(x, str) for x in meta[key])):
             fail(f'"{key}" must be a list of texts')
+    try:  # the shape, and that every name is an account declared in .env (a typo would never publish)
+        accounts.targets(meta, list(accounts.PLATFORMS))
+    except PublishError as e:
+        fail(str(e).rstrip("."))
     sections = [meta]
     for platform in ("youtube", "tiktok", "instagram"):
         if platform in meta:
@@ -359,9 +368,23 @@ def write_meta(path: Path, meta: dict) -> None:
     os.replace(tmp, path)
 
 
-def check_schedule(schedule: str, published: dict, confirmed) -> None:
+def project_slots(meta: dict) -> list[tuple[str, str]]:
+    """(platform, account) pairs the publisher sends this video to."""
+    platforms = list(TIMER_PLATFORMS) + (["instagram"] if "instagram" in meta else [])
+    try:
+        return accounts.targets(meta, platforms)
+    except PublishError:  # unknown account: refused when saved, nothing to compare
+        return []
+
+
+def check_schedule(schedule: str, meta: dict, published: dict, confirmed) -> None:
+    """published: the whole log of the video; the timer publishes on every account the video goes to."""
     at = parse_schedule(schedule)
-    missing = [p for p in TIMER_PLATFORMS if p not in published]
+    try:
+        targets = accounts.targets(meta, list(TIMER_PLATFORMS))
+    except PublishError:  # unknown account: the publisher reports it
+        targets = [(p, "default") for p in TIMER_PLATFORMS]
+    missing = [entry_key(p, a) for p, a in targets if entry_key(p, a) not in published]
     if missing and at <= datetime.now(timezone.utc) and not confirmed:
         raise NeedsConfirmation(f"This date has passed: the server will publish on {', '.join(missing)} "
                                 "within 5 minutes.")
@@ -374,12 +397,55 @@ class Studio:
         self._analytics_factory = analytics_factory
         self._analytics_cache: dict[str, tuple[float, dict]] = {}
         self._analytics_lock = threading.Lock()
-        self._credentials = None
-        self._channel_id = None
+        self._credentials: dict[str, object] = {}  # per YouTube account
+        self._channel_ids: dict[str, str] = {}
+        self._local = threading.local()  # the accounts the current request works on (see using)
         self._auth_lock = threading.Lock()
         self._collect_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._figures_lock = threading.Lock()
+
+    # ------------------------------------------------------------- accounts
+    @contextlib.contextmanager
+    def using(self, scope: dict | None = None, readable=None, can_write=None):
+        """Everything called inside works on these accounts (one per platform), for this thread only.
+
+        readable: the platforms the user may see; the others are left out of every state and report.
+        can_write(platform, account): whether the user may change that account (None: no limit).
+        """
+        names = ("scope", "platforms", "can_write")
+        before = tuple(getattr(self._local, n, None) for n in names)
+        self._local.scope = collect.scope_of(scope)
+        self._local.platforms = None if readable is None else frozenset(readable)
+        self._local.can_write = can_write
+        try:
+            yield self
+        finally:
+            for n, value in zip(names, before):
+                setattr(self._local, n, value)
+
+    def _check_project_rights(self, old: dict, new: dict) -> None:
+        """A video is changed only by someone who may write on every account it goes to, before and
+        after the change (otherwise a right on one account would steer the publication of another)."""
+        can_write = getattr(self._local, "can_write", None)
+        if can_write is None:
+            return
+        for meta in (old, new):
+            for platform, account in project_slots(meta):
+                if not can_write(platform, account):
+                    raise PublishError(f"You may not change this video: it goes to the {platform} account "
+                                       f"\"{account}\", which you can only look at or not see.")
+
+    def scope(self) -> dict:
+        return collect.scope_of(getattr(self._local, "scope", None))
+
+    def account(self, platform: str) -> str:
+        return self.scope()[platform]
+
+    def platforms(self) -> tuple:
+        """Platforms with statistics that the current user may see."""
+        allowed = getattr(self._local, "platforms", None)
+        return tuple(p for p in collect.STAT_PLATFORMS if allowed is None or p in allowed)
 
     # ------------------------------------------------------------------ YouTube
     def youtube(self):
@@ -389,43 +455,56 @@ class Studio:
         from googleapiclient.discovery import build
         return build("youtube", "v3", credentials=self._creds(), cache_discovery=False)
 
-    def _creds(self, scope: str | None = None):
-        """Credentials in memory; reloaded when expired, or when they lack a scope granted since."""
+    def _creds(self, permission: str | None = None):
+        """Credentials of the YouTube account in use, in memory; reloaded when expired, or when they
+        lack a permission granted since."""
         import youtube
+        account = self.account("youtube")
         with self._auth_lock:
-            if not (self._credentials and self._credentials.valid) or (
-                    scope and scope not in (self._credentials.scopes or [])):
-                self._credentials = youtube.get_credentials()
-            return self._credentials
+            creds = self._credentials.get(account)
+            if not (creds and creds.valid) or (permission and permission not in (creds.scopes or [])):
+                creds = self._credentials[account] = youtube.get_credentials(account=account)
+            return creds
 
     def channel_id(self, svc) -> str:
-        if not self._channel_id:
-            self._channel_id = svc.channels().list(part="id", mine=True).execute()["items"][0]["id"]
-        return self._channel_id
+        account = self.account("youtube")
+        if account not in self._channel_ids:
+            self._channel_ids[account] = svc.channels().list(part="id", mine=True).execute()["items"][0]["id"]
+        return self._channel_ids[account]
+
+    def _require_video(self, video_id: str, platform: str = "youtube") -> None:
+        """A video of another account is refused, whatever the credentials could reach."""
+        if not any(v["platform"] == platform and v["id"] == video_id for v in self.state().get("videos", [])):
+            raise PublishError(f"Video not found on the {platform} account \"{self.account(platform)}\".")
 
     # ---------------------------------------------------------------- dashboard
     def state(self) -> dict:
-        return read_json(collect.STATS / "latest.json", {}) or {}
+        return collect.load_state(self.scope(), self.platforms())
+
+    def write_state(self, state: dict) -> None:
+        collect.write_state(state, self.scope(), self.platforms())
 
     def refresh(self, max_age: int) -> None:
         with self._collect_lock:  # simultaneous requests share one collection
             last = parse_date(self.state().get("collected_at"))
             if last and (datetime.now(timezone.utc) - last).total_seconds() < max_age:
                 return
-            try:
-                svc = self.youtube()
-            except Exception as e:  # noqa: BLE001 - collect() reports it, TikTok is still read
-                log(P, f"YouTube unavailable: {e}")
-                svc = None
-            collect.collect(history=False, svc=svc)
+            svc = None
+            if "youtube" in self.platforms():
+                try:
+                    svc = self.youtube()
+                except Exception as e:  # noqa: BLE001 - collect() reports it, TikTok is still read
+                    log(P, f"YouTube unavailable: {e}")
+            collect.collect(history=False, svc=svc, scope=self.scope(), platforms=self.platforms())
 
     def dashboard(self, refresh: str = "cached") -> dict:
         if refresh == "force":
             self.refresh(REFRESH_FORCE)
         elif refresh == "auto" or not self.state():
             self.refresh(REFRESH_AUTO)
-        local = collect.local_videos()
-        data = build_dashboard(self.state(), collect.load_history(), local, datetime.now(timezone.utc))
+        local = collect.local_videos(self.scope())
+        data = build_dashboard(self.state(), collect.load_history(self.scope(), self.platforms()), local,
+                               datetime.now(timezone.utc))
         metas = {lv["folder"]: lv.get("meta") or {} for lv in local}
         for item in data["videos"]:  # what can be played or shown from the server files
             folder = item["folder"]
@@ -444,6 +523,7 @@ class Studio:
     # ----------------------------------------------------------------- comments
     def comments(self, video_id: str) -> dict:
         """Every comment thread of a video, read live."""
+        self._require_video(video_id)
         svc = self.youtube()
         channel = self.channel_id(svc)
         threads, entries, token = [], [], None
@@ -478,7 +558,7 @@ class Studio:
                 return
             others = [c for c in state.get("comments", []) if c["video_id"] != video_id]
             state["comments"] = others + entries
-            collect.write_state(state)
+            self.write_state(state)
 
     def reply(self, thread_id: str, text) -> dict:
         text = check_text(text)
@@ -489,7 +569,7 @@ class Studio:
                 if c["id"] == thread_id:
                     c["answered"] = True
                     c["replies"] = int(c.get("replies") or 0) + 1
-                    collect.write_state(state)
+                    self.write_state(state)
         return {"id": res.get("id")}
 
     def _own_comment(self, svc, comment_id: str) -> None:
@@ -522,6 +602,7 @@ class Studio:
         return items[0]
 
     def video(self, video_id: str) -> dict:
+        self._require_video(video_id)
         v = self._video_resource(self.youtube(), video_id)
         return {"id": video_id, "title": v["snippet"].get("title", ""),
                 "description": v["snippet"].get("description", ""),
@@ -529,6 +610,7 @@ class Studio:
 
     def update_video(self, video_id: str, changes: dict) -> dict:
         """Title, description and visibility. Only the modified part is sent: the API replaces it whole."""
+        self._require_video(video_id)
         svc = self.youtube()
         current = self._video_resource(svc, video_id)
         snippet = {k: current["snippet"][k] for k in
@@ -572,7 +654,7 @@ class Studio:
                     v["title"] = snippet.get("title", v["title"])
                     if "status" in parts:
                         v["privacy"], v["publish_at"] = status["privacyStatus"], None
-                    collect.write_state(state)
+                    self.write_state(state)
         return {"changed": sorted(parts)}
 
     # --------------------------------------------------------- watch statistics
@@ -591,6 +673,7 @@ class Studio:
 
     def _cached(self, key: str, read) -> dict:
         """One collection per hour; a refusal is explained and retried after a minute."""
+        key = f"{self.account('youtube')}:{key}"  # one reading per YouTube account
         with self._analytics_lock:
             expires, value = self._analytics_cache.get(key, (0, {}))
             if time.monotonic() < expires:
@@ -620,7 +703,7 @@ class Studio:
             ids, durations = self._youtube_videos()
             videos = watch.summaries(svc, ids, durations)
             if videos:
-                watch.save_snapshot(videos)
+                watch.save_snapshot(videos, self.account("youtube"))
             return {"videos": videos}
         return self._cached("*", read)
 
@@ -628,7 +711,7 @@ class Studio:
         """Detailed watch statistics of one video."""
         ids, durations = self._youtube_videos()
         if video_id not in ids:
-            raise PublishError("Video not found on your channel.")
+            raise PublishError(f"Video not found on the youtube account \"{self.account('youtube')}\".")
 
         def read(svc):
             summary = watch.report(svc, watch.METRICS, "video", video_id, sort="-views", maxResults=1)
@@ -657,9 +740,11 @@ class Studio:
     # ---------------------------------------------------------------- diagnosis
     def reports(self) -> dict:
         """Verdict of every video and lessons for the next one, from what is already stored."""
-        snapshot = watch.load_snapshot()
-        videos = diagnose.build_reports(self.state(), collect.load_history(), collect.local_videos(),
-                                        snapshot, diagnose.load_studio(), collect.ROOT)
+        scope = self.scope()
+        snapshot = watch.load_snapshot(scope["youtube"]) if "youtube" in self.platforms() else {}
+        videos = diagnose.build_reports(self.state(), collect.load_history(scope, self.platforms()),
+                                        collect.local_videos(scope), snapshot, diagnose.load_studio(scope),
+                                        collect.ROOT)
         brief = diagnose.lessons(videos, datetime.now(timezone.utc))
         return {"videos": videos, "brief": brief, "markdown": diagnose.markdown(brief),
                 "watched_at": snapshot.get("fetched_at"),
@@ -682,7 +767,7 @@ class Studio:
         values = {field: studio_value(field, raw) for field, raw in changes.items()}
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._figures_lock:
-            figures = diagnose.load_studio()
+            figures = diagnose.load_studio(self.scope())
             key = f"{platform}:{video_id}"
             entry = figures.get(key, {})
             changed = []
@@ -697,10 +782,7 @@ class Studio:
                 figures[key] = entry
                 if not entry:
                     del figures[key]
-                collect.STATS.mkdir(exist_ok=True)
-                tmp = collect.STATS / "studio.json.tmp"
-                tmp.write_text(json.dumps(figures, indent=1), encoding="utf-8")
-                os.replace(tmp, collect.STATS / "studio.json")
+                diagnose.save_studio(platform, figures, self.scope())
         return {"changed": sorted(changed)}
 
     def audience(self) -> dict:
@@ -741,7 +823,7 @@ class Studio:
     # ----------------------------------------------------------------- projects
     def _project(self, folder: str) -> tuple[Path, dict, dict]:
         # compared with the existing folders: a name from the browser never builds a path by itself
-        for lv in collect.local_videos():
+        for lv in collect.local_videos(self.scope()):
             if lv["folder"] == folder:
                 path = collect.ROOT / "videos" / folder / "publish.json"
                 return path, lv["meta"], lv["published"]
@@ -790,10 +872,12 @@ class Studio:
                     if not schedule:
                         meta.pop("schedule", None)
                     else:
-                        check_schedule(schedule, published, changes.get("confirm_past"))
+                        check_schedule(schedule, meta, read_json(path.with_name("published.json"), {}) or {},
+                                       changes.get("confirm_past"))
                         meta["schedule"] = schedule
             if json.dumps(meta, sort_keys=True) == before:
                 return {"changed": False}
+            self._check_project_rights(json.loads(before), meta)
             write_meta(path, meta)
             return {"changed": True}
 
@@ -812,9 +896,10 @@ class Studio:
             check_meta(meta, path.parent, current)
             if meta == current:
                 return {"changed": False}
+            self._check_project_rights(current, meta)
             if meta.get("schedule"):
                 schedule_changed = meta["schedule"] != current.get("schedule")
-                check_schedule(meta["schedule"], published,
+                check_schedule(meta["schedule"], meta, read_json(path.with_name("published.json"), {}) or {},
                                changes.get("confirm_past") or not schedule_changed)
             write_meta(path, meta)
             return {"changed": True}

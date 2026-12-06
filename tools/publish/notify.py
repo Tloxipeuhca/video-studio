@@ -41,6 +41,13 @@ BADGES = {"ok": ("Publié", "#12663a", "#dcf5e6"),
           "pending": ("Pas encore publié", "#555555", "#ececec")}
 
 
+def slot_name(key: str) -> str:
+    """"youtube" -> "YouTube"; "youtube@ChannelA" -> "YouTube (ChannelA)"."""
+    platform, _, account = key.partition("@")
+    name = NAMES.get(platform, platform)
+    return f"{name} ({account})" if account else name
+
+
 def _date(value: str | None) -> str:
     """ISO date -> local "01/12/2026 à 18:00" (a day alone stays a day)."""
     if not value:
@@ -82,7 +89,7 @@ def platform_status(platform: str, entry: dict | None, error: str | None,
 
 def _subject(title: str, statuses: list[dict], test: bool) -> str:
     def names(kind: str) -> str:
-        return ", ".join(NAMES.get(s["platform"], s["platform"]) for s in statuses if s["kind"] == kind)
+        return ", ".join(slot_name(s["platform"]) for s in statuses if s["kind"] == kind)
 
     parts = [f"{label} {names(kind)}" for kind, label in
              (("abandoned", "ABANDON"), ("failed", "ÉCHEC"), ("ok", "Publié"), ("scheduled", "Programmé"),
@@ -113,7 +120,8 @@ def build(video: Path, meta: dict, entries: dict, errors: dict | None = None,
     """The mail of one video: subject, html, text, thumbnail (None if the video has none)."""
     errors = errors or {}
     wanted = set(platforms or []) | set(entries) | set(errors)
-    order = [p for p in NAMES if p in wanted] + sorted(wanted - set(NAMES))
+    order = sorted(wanted, key=lambda k: (list(NAMES).index(k.partition("@")[0])
+                                          if k.partition("@")[0] in NAMES else len(NAMES), k))
     statuses = [platform_status(p, entries.get(p), errors.get(p), p in abandoned) for p in order]
     title = meta.get("title") or video.stem
     subject = _subject(title, statuses, test)
@@ -124,7 +132,7 @@ def build(video: Path, meta: dict, entries: dict, errors: dict | None = None,
     rows, lines = [], []
     for s in statuses:
         label, colour, background = BADGES[s["kind"]]
-        name = NAMES.get(s["platform"], s["platform"])
+        name = slot_name(s["platform"])
         link = (f'<br><a href="{esc(s["url"])}" style="color:#1d4f91;word-break:break-all">'
                 f'{esc(s["url"])}</a>') if s["url"] else ""
         rows.append(

@@ -23,6 +23,8 @@ import webbrowser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import accounts
+from secrets_store import DEFAULT_ACCOUNT
 from common import (video_for, PublishError, PublishPending, caption_for, die, file_id, load_meta,
                     load_secret, log, platform_meta, published_entry, read_json, record,
                     resolve_cover, save_secret, sibling_path, single_instance, lock_path,
@@ -89,17 +91,21 @@ class _Callback(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def _save_token(data: dict) -> dict:
+def _save_token(data: dict, account: str, previous: dict | None = None) -> dict:
     now = datetime.now(timezone.utc)
     tok = {"access_token": data["access_token"], "refresh_token": data["refresh_token"],
            "open_id": data.get("open_id"), "scope": data.get("scope"),
            "expires_at": (now + timedelta(seconds=int(data["expires_in"]) - 120)).isoformat(),
            "refresh_expires_at": (now + timedelta(seconds=int(data["refresh_expires_in"]))).isoformat()}
-    save_secret(TOKEN_NAME, tok)
+    if (previous or {}).get("display_name"):  # recorded at authorization, a refresh does not give it
+        tok["display_name"] = previous["display_name"]
+    save_secret(TOKEN_NAME, tok, account)
     return tok
 
 
-def authorize() -> dict:
+def authorize(account: str | None = None, replace: bool = False) -> dict:
+    account = accounts.resolve(P, account)
+    before = load_secret(TOKEN_NAME, required=False, account=account)
     app = load_secret(APP_NAME)
     verifier = pysecrets.token_urlsafe(64)[:96]
     challenge = hashlib.sha256(verifier.encode()).hexdigest()  # TikTok desktop: SHA256 as hex
@@ -132,15 +138,29 @@ def authorize() -> dict:
         "client_key": app["client_key"], "client_secret": app["client_secret"],
         "code": res["code"], "grant_type": "authorization_code",
         "redirect_uri": redirect_uri, "code_verifier": verifier}))
-    tok = _save_token(data)
-    log(P, f"Authorized (scopes: {tok['scope']}).")
+    known = (before or {}).get("open_id")
+    if known and data.get("open_id") != known and not replace:
+        raise PublishError(f"Account \"{account}\" is the TikTok account \"{before.get('display_name') or known}\", "
+                           "but you authorized another one. Nothing saved. Sign in to the right TikTok "
+                           "account, or add --replace-account to change the account behind this name.")
+    tok = _save_token(data, account)
+    try:  # name shown in the logs; the authorization itself is already saved
+        name = user_info("open_id,display_name", account).get("display_name")
+        if name:
+            tok["display_name"] = name
+            save_secret(TOKEN_NAME, tok, account)
+    except PublishError as e:
+        log(P, f"Account name not read: {e}")
+    log(P, f"Authorized account \"{account}\" ({tok.get('display_name') or tok.get('open_id')}; "
+           f"scopes: {tok['scope']}).")
     return tok
 
 
-def _stored_token() -> dict:
-    tok = load_secret(TOKEN_NAME, required=False)
+def _stored_token(account: str) -> dict:
+    tok = load_secret(TOKEN_NAME, required=False, account=account)
     if not tok:
-        raise PublishError("No TikTok token: run \"python tools/publish/tiktok.py --auth-only\".")
+        raise PublishError(f"No TikTok token for account \"{account}\": run "
+                           f"\"python tools/publish/tiktok.py --auth-only --account {account}\".")
     return tok
 
 
@@ -148,40 +168,42 @@ def _valid(tok: dict) -> bool:
     return datetime.now(timezone.utc) < datetime.fromisoformat(tok["expires_at"])
 
 
-def get_token() -> str:
-    tok = _stored_token()
+def get_token(account: str | None = None) -> str:
+    account = accounts.resolve(P, account)
+    tok = _stored_token(account)
     if _valid(tok):
         return tok["access_token"]
     # Publishing, statistics and the web page run in parallel: only one of them may refresh
-    with single_instance(lock_path("tiktok-token.lock"), blocking=True):
-        tok = _stored_token()  # may have been refreshed while waiting
-        return tok["access_token"] if _valid(tok) else _refresh(tok)
+    lock = "tiktok-token.lock" if account == DEFAULT_ACCOUNT else f"tiktok-token-{account}.lock"
+    with single_instance(lock_path(lock), blocking=True):
+        tok = _stored_token(account)  # may have been refreshed while waiting
+        return tok["access_token"] if _valid(tok) else _refresh(tok, account)
 
 
-def _refresh(tok: dict) -> str:
+def _refresh(tok: dict, account: str) -> str:
     now = datetime.now(timezone.utc)
     if now >= datetime.fromisoformat(tok["refresh_expires_at"]):
         raise PublishError("Refresh token expired: run --auth-only again.")
     app = load_secret(APP_NAME)
     # TikTok may replace the refresh token: never refresh if the new one cannot be stored
-    save_secret(TOKEN_NAME, tok)
+    save_secret(TOKEN_NAME, tok, account)
     data = _check(_requests().post(f"{API}/oauth/token/", timeout=60, data={
         "client_key": app["client_key"], "client_secret": app["client_secret"],
         "grant_type": "refresh_token", "refresh_token": tok["refresh_token"]}))
-    return _save_token(data)["access_token"]
+    return _save_token(data, account, tok)["access_token"]
 
 
-def api(path: str, body: dict | None = None) -> dict:
+def api(path: str, body: dict | None = None, account: str | None = None) -> dict:
     r = _requests().post(f"{API}/{path.lstrip('/')}", json=body or {}, timeout=60, headers={
-        "Authorization": f"Bearer {get_token()}",
+        "Authorization": f"Bearer {get_token(account)}",
         "Content-Type": "application/json; charset=UTF-8"})
     return _check(r).get("data", {})
 
 
-def user_info(fields: str) -> dict:
+def user_info(fields: str, account: str | None = None) -> dict:
     """Account information (GET endpoint); the counters need the user.info.stats scope."""
     r = _requests().get(f"{API}/user/info/", params={"fields": fields}, timeout=60,
-                        headers={"Authorization": f"Bearer {get_token()}"})
+                        headers={"Authorization": f"Bearer {get_token(account)}"})
     return _check(r).get("data", {}).get("user", {})
 
 
@@ -224,9 +246,14 @@ def _finished(st: dict, upload: dict) -> dict | None:
     return None
 
 
-def _resume(video: Path) -> dict | None:
+def _pending_path(video: Path, account: str) -> Path:
+    """Upload sent and not confirmed yet; one per account (the same video may go to several)."""
+    return sibling_path(video, "pending.json" if account == DEFAULT_ACCOUNT else f"pending.{account}.json")
+
+
+def _resume(video: Path, account: str) -> dict | None:
     """Follows up the upload a previous run left unconfirmed. None: upload the video."""
-    path = sibling_path(video, "pending.json")  # upload sent and not confirmed yet
+    path = _pending_path(video, account)
     upload = read_json(path)
     if not upload or upload["file"] != file_id(video):
         return None
@@ -234,7 +261,7 @@ def _resume(video: Path) -> dict | None:
     until = datetime.fromisoformat(upload["uploaded_at"]) + PENDING_WAIT
     expired = datetime.now(timezone.utc) >= until
     try:
-        st = api("post/publish/status/fetch/", {"publish_id": publish_id})
+        st = api("post/publish/status/fetch/", {"publish_id": publish_id}, account)
     except PublishError as e:
         if not expired:
             raise
@@ -256,7 +283,8 @@ def _resume(video: Path) -> dict | None:
 
 
 def publish(video: Path, meta: dict, *, private: bool = False, dry_run: bool = False,
-            mode: str | None = None, **_ignored) -> dict:
+            mode: str | None = None, account: str | None = None, **_ignored) -> dict:
+    account = accounts.resolve(P, account)
     pm = platform_meta(meta, P)
     mode = mode or pm.get("mode", "direct")
     privacy = "SELF_ONLY" if private else pm.get("privacy", "SELF_ONLY")
@@ -277,13 +305,13 @@ def publish(video: Path, meta: dict, *, private: bool = False, dry_run: bool = F
         return {}
 
     if not private:  # a --test upload is never followed up
-        earlier = _resume(video)
+        earlier = _resume(video, account)
         if earlier:
             return earlier
 
     uname = pm.get("username", "")
     if mode == "direct":
-        ci = api("post/publish/creator_info/query/")
+        ci = api("post/publish/creator_info/query/", account=account)
         options = ci.get("privacy_level_options", [])
         if privacy not in options:
             log(P, f"Privacy {privacy} not allowed ({options}), falling back to SELF_ONLY.")
@@ -291,9 +319,9 @@ def publish(video: Path, meta: dict, *, private: bool = False, dry_run: bool = F
         uname = ci.get("creator_username") or uname
         max_s = ci.get("max_video_post_duration_sec")
         log(P, f"Account @{ci.get('creator_username')} | max duration {max_s} s")
-        init = api("post/publish/video/init/", {"post_info": post_info, "source_info": info})
+        init = api("post/publish/video/init/", {"post_info": post_info, "source_info": info}, account)
     else:
-        init = api("post/publish/inbox/video/init/", {"source_info": info})
+        init = api("post/publish/inbox/video/init/", {"source_info": info}, account)
 
     publish_id, upload_url = init["publish_id"], init["upload_url"]
     _upload(upload_url, video, info)
@@ -301,18 +329,18 @@ def publish(video: Path, meta: dict, *, private: bool = False, dry_run: bool = F
               "username": uname, "file": file_id(video),
               "uploaded_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     if not private:
-        write_json(sibling_path(video, "pending.json"), upload)
+        write_json(_pending_path(video, account), upload)
 
     status = None
     for i in range(120):  # at least 10 minutes
-        st = api("post/publish/status/fetch/", {"publish_id": publish_id})
+        st = api("post/publish/status/fetch/", {"publish_id": publish_id}, account)
         previous, status = status, st.get("status")
         if status != previous or i % 12 == 0:  # on every change, and about once a minute
             log(P, f"Status: {status} (publish_id {publish_id})")
         result = _finished(st, upload)
         if result:
             if not private:
-                sibling_path(video, "pending.json").unlink(missing_ok=True)
+                _pending_path(video, account).unlink(missing_ok=True)
             return result
         if status == "FAILED":
             raise PublishError(f"TikTok failure: {st.get('fail_reason')}")
@@ -330,6 +358,9 @@ def main() -> None:
     ap.add_argument("--privacy", choices=["SELF_ONLY", "MUTUAL_FOLLOW_FRIENDS",
                                           "FOLLOWER_OF_CREATOR", "PUBLIC_TO_EVERYONE"])
     ap.add_argument("--auth-only", action="store_true")
+    ap.add_argument("--account", help="account to use; default: VS_DEFAULT_ACCOUNT_TIKTOK or default")
+    ap.add_argument("--replace-account", action="store_true",
+                    help="with --auth-only: let this name point to another TikTok account")
     ap.add_argument("--creator-info", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true")
@@ -337,26 +368,27 @@ def main() -> None:
     a = ap.parse_args()
     try:
         if a.auth_only:
-            authorize()
+            authorize(a.account, replace=a.replace_account)
             return
         if a.creator_info:
-            log(P, json.dumps(api("post/publish/creator_info/query/"), indent=2, ensure_ascii=False))
+            log(P, json.dumps(api("post/publish/creator_info/query/", account=a.account), indent=2, ensure_ascii=False))
             return
         if not a.video:
             ap.error("video path required")
         video = video_for(a.video)
-        prev = published_entry(video, P)
+        account = accounts.resolve(P, a.account)
+        prev = published_entry(video, P, account)
         if prev and not a.force and not a.dry_run and not a.test:
             log(P, f"Already published ({prev.get('url') or 'manually'}). Use --force to upload again.")
             return
         meta = load_meta(video, a.meta)
         if a.privacy:
             meta.setdefault(P, {})["privacy"] = a.privacy
-        res = publish(video, meta, mode=a.mode, private=a.test, dry_run=a.dry_run)
+        res = publish(video, meta, mode=a.mode, private=a.test, dry_run=a.dry_run, account=a.account)
         if res and a.test:
             log(P, "--test mode: log not modified.")
         elif res:
-            record(video, P, res)
+            record(video, P, res, account)
     except PublishError as e:
         die(f"[{P}] ERROR: {e}")
 

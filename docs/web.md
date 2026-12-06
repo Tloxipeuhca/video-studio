@@ -30,6 +30,40 @@ Home network ─► local DNS ─────► Traefik ── private ranges �
 | Play a video (click on its picture or title) | YouTube player (public or unlisted), shown first | TikTok player (public) |
 | View, copy, download or edit `publish.json`; view `published.json` | yes | yes |
 
+## Several accounts
+
+The page shows the channels ticked in the **Channels** list at the top (all the channels the user may
+see, grouped by platform, with the name recorded at authorization). The address follows the ticks
+without reloading the page, and opening an address ticks them:
+
+```
+https://videos.example.com/?youtube=ChannelA,ChannelB&tiktok=ChannelA&instagram=
+```
+
+An empty value means no channel of that platform. Without any parameter, the page opens on the last
+choice made on that browser, then on the default accounts. A name that does not exist, or that the user
+may not see, is ignored with a message.
+
+- **Only the ticked channels are counted**: the page asks the server for one channel at a time
+  (`?only=<platform>` and the account in a header) and merges the answers. Counters have one tile per
+  channel, videos and comments carry their channel, and a platform with nothing ticked disappears. A
+  link with a single channel shows that channel only. The lessons of the “Next video” tab come from
+  the first channel ticked.
+- A video appears on a page only for the platforms and accounts it goes to (`"accounts"` in
+  `publish.json`, [metadata.md](metadata.md)) or is published on.
+- A video, comment or analytics of another account is refused (“not found on the youtube account …”),
+  even if the channel behind the token could reach it.
+- Rights per user: [configuration.md](configuration.md#rights-on-the-web-page-vs_web_access). A
+  platform or account the user may not see is left out of every answer; an account that is read only
+  is marked “read only”, and the server refuses any change.
+- Videos and pictures played from the server carry the accounts in their address (a player cannot add
+  a header). A project belongs to the page of the accounts it goes to.
+- Scripts (`curl`): the header `X-VS-Account-youtube: ChannelA`, or `?youtube=ChannelA`, does the same.
+- `GET /api/accounts` lists the accounts the user may see, with the channel name recorded at
+  authorization.
+
+A page of statistics that is not tied to a channel is planned, not built yet.
+
 ## Details of the counters
 
 Some counters show more when the mouse is over them (tap them on a phone):

@@ -47,8 +47,16 @@ const STUDIO = {
 const SYMBOLS = { good: "▲", average: "=", weak: "▼" };
 
 async function loadReports() {
+  const mine = generation;
   try {
-    reports = await api("/api/reports");
+    // one answer per channel shown; the verdicts of a video are looked up by platform and id
+    const answers = await Promise.all(channels().map(async (c) =>
+      ({ c, r: await api(`/api/reports?only=${c.platform}`, undefined, { [c.platform]: c.account }) })));
+    if (mine !== generation) return;
+    reports = answers.length ? { ...answers[0].r, videos: {} } : null;
+    for (const { c, r } of answers) {
+      for (const [key, report] of Object.entries(r.videos)) reports.videos[key] = { ...report, account: c.account };
+    }
     reportsError = null;
   } catch (e) {
     reportsError = e.message;
@@ -176,7 +184,7 @@ function studioForm(report) {
     e.preventDefault();
     guard(save, async () => {
       const values = Object.fromEntries(inputs.map((input) => [input.name, input.value]));
-      await api(`/api/studio-figures/${report.platform}/${encodeURIComponent(report.id)}`, values);
+      await api(`/api/studio-figures/${report.platform}/${encodeURIComponent(report.id)}`, values, { [report.platform]: report.account });
       if (perf) perf.editing = false;
       toast("Saved on the server.");
       await loadReports();
@@ -250,7 +258,7 @@ function detailsOf(id) {
       details.set(id, { at: Date.now(), result });
       if (perf?.id === id && !perf.editing) renderPerf();
     };
-    api(`/api/youtube/videos/${encodeURIComponent(id)}/analytics`).then(store)
+    api(`/api/youtube/videos/${encodeURIComponent(id)}/analytics`, undefined, scopeFor("youtube", id)).then(store)
       .catch((e) => store({ available: false, reason: e.message }));
   }
   return known.result;

@@ -119,7 +119,7 @@ def test_hourly_views_counts_back_from_the_latest_sample():
 def test_recent_collection_replaces_only_the_young_videos(tmp_path, monkeypatch):
     from datetime import datetime, timedelta, timezone
     monkeypatch.setattr(collect, "STATS", tmp_path)
-    monkeypatch.setattr(collect, "local_videos", lambda: [])
+    monkeypatch.setattr(collect, "local_videos", lambda scope=None: [])
     now = collect.now_utc()
     old = {"platform": "youtube", "id": "old", "views": 5, "published": (now - timedelta(days=9)).isoformat()}
     tiktok = {"platform": "tiktok", "id": "t", "views": 7, "published": now.isoformat()}
@@ -153,7 +153,7 @@ def test_recent_collection_replaces_only_the_young_videos(tmp_path, monkeypatch)
                 {"id": "old", "snippet": {"title": "o", "publishedAt": old["published"]}, "statistics": {"viewCount": "6"}}]})
 
     assert collect.collect_recent(Service()) == 0
-    state = collect.read_json(tmp_path / "latest.json")
+    state = collect.load_state()
     views = {v["id"]: v["views"] for v in state["videos"]}
     assert views == {"old": 5, "new": 90, "t": 7} and state["comments"] == ["c"]
     history = collect.load_history()

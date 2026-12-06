@@ -64,7 +64,7 @@ video-studio/
    ([docs/statistics.md](docs/statistics.md#lessons-for-the-next-video)):
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File tools\deploy\pull_feedback.ps1   # writes videos\RETOURS.md
+   powershell -ExecutionPolicy Bypass -File tools\deploy\pull_feedback.ps1   # writes videos\RETOURS.md (-Account youtube=<name>: another channel)
    ```
 
 1. Create `videos/YYYY-MM-DD_topic/` with `source/`, `montage/`, `output/`.

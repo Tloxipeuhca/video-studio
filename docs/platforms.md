@@ -23,6 +23,18 @@ gopass on the server. gopass entries: see [configuration.md](configuration.md).
 | TikTok | TikTok for Developers app (Login Kit + Content Posting API) | `tiktok/app`, then `tiktok/token` | `tools\deploy\auth_tunnel.ps1 tiktok` | 24 h, renewed automatically for 365 days |
 | Instagram (untested) | Meta app + business portfolio, Instagram API (Unified login) | `instagram.token.json` | `python tools/publish/instagram.py --set-token TOKEN` | Never expires (system-user token) |
 
+## Several accounts
+
+Another channel or account of the same platform: declare it in `.env` (`VS_YOUTUBE_ACCOUNTS=ChannelA`),
+then `tools\deploy\auth_tunnel.ps1 youtube -Account ChannelA`. Same developer app, new token. Details
+and rights: [configuration.md](configuration.md#several-accounts-per-platform).
+
+- **YouTube**: at Google's account chooser, pick the right **channel** (brand channels are listed
+  separately). The quota (10,000 units a day) is shared by all channels of the Google Cloud project.
+- **TikTok**: while the app is in Sandbox, add each account as **Target user**. The restrictions of an
+  unaudited app apply to every account.
+- **Instagram**: `python tools/publish/instagram.py --set-token TOKEN --account ChannelA`. Still untested.
+
 ## YouTube
 
 On console.cloud.google.com, with the project's Google account.

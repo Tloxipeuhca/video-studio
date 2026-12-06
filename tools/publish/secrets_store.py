@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -26,7 +27,14 @@ KEYS = {
     "youtube.token.json": "youtube/token",
     "tiktok_app.json": "tiktok/app",
     "tiktok.token.json": "tiktok/token",
+    "instagram.token.json": "instagram/token",
 }
+# Tokens exist once per account: "<name>@<account>" (see split_name). The application credentials
+# (client_secret, tiktok_app) are shared by every account of a platform.
+ACCOUNT_SECRETS = frozenset({"youtube.token.json", "tiktok.token.json", "instagram.token.json"})
+DEFAULT_ACCOUNT = "default"  # the account that predates multi-account support: keeps the old keys
+ACCOUNT_RE = re.compile(r"[A-Za-z0-9_-]{1,40}")  # ends up in gopass keys and paths: nothing else
+RESERVED_ACCOUNTS = frozenset({"default", "token", "app", "client_secret"})  # would clash with entries
 # Secrets generated on the server itself: not copied from the PC, not needed to publish
 SERVER_KEYS = {
     "web.proxy.json": "web/proxy",
@@ -41,6 +49,25 @@ class SecretError(Exception):
     """Secret storage error (the message never contains a secret value)."""
 
 
+def valid_account(account: str) -> bool:
+    return bool(ACCOUNT_RE.fullmatch(account)) and account not in RESERVED_ACCOUNTS
+
+
+def scoped(name: str, account: str | None = None) -> str:
+    """Logical name of a secret for an account: the default account keeps the plain name."""
+    return name if account in (None, "", DEFAULT_ACCOUNT) else f"{name}@{account}"
+
+
+def split_name(name: str) -> tuple[str, str | None]:
+    """("youtube.token.json@ChannelA") -> ("youtube.token.json", "ChannelA"); no account -> None."""
+    base, sep, account = name.partition("@")
+    if not sep or account == DEFAULT_ACCOUNT:
+        return base, None
+    if base not in ACCOUNT_SECRETS or not valid_account(account):
+        raise SecretError(f"Unknown secret: {name[:80]}")
+    return base, account
+
+
 class FileStore:
     """Legacy mode: one JSON file per secret in secrets/."""
     kind = "files"
@@ -49,6 +76,9 @@ class FileStore:
         self.root = Path(root)
 
     def _path(self, name: str) -> Path:
+        name, account = split_name(name)
+        if account:
+            return self.root / "accounts" / account / name
         if name == "youtube.client_secret.json":  # file name as downloaded from Google Cloud
             files = sorted(self.root.glob("client_secret*.json"),
                            key=lambda f: f.stat().st_mtime, reverse=True)
@@ -63,7 +93,8 @@ class FileStore:
         return json.loads(path.read_text(encoding="utf-8"))
 
     def put(self, name: str, data) -> None:
-        path = self.root / name
+        base, account = split_name(name)
+        path = self._path(name) if account else self.root / base
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         try:
@@ -90,9 +121,13 @@ class GopassStore:
         self.timeout = timeout
 
     def key(self, name: str) -> str:
-        entry = KEYS.get(name) or SERVER_KEYS.get(name)
+        base, account = split_name(name)
+        entry = KEYS.get(base) or SERVER_KEYS.get(base)
         if not entry:
-            raise SecretError(f"Unknown secret: {name}")
+            raise SecretError(f"Unknown secret: {name[:80]}")
+        if account:  # youtube/token -> youtube/<account>/token
+            folder, leaf = entry.rsplit("/", 1)
+            entry = f"{folder}/{account}/{leaf}"
         return f"{self.prefix}/{entry}"
 
     def _run(self, args: list[str], payload: bytes | None = None):

@@ -60,10 +60,11 @@ def test_unknown_comment():
 
 
 def test_mark_answered(tmp_path, monkeypatch):
-    monkeypatch.setattr(reply, "LATEST", tmp_path / "latest.json")
+    import collect
+    monkeypatch.setattr(collect, "STATS", tmp_path / "stats")
     state = json.loads(json.dumps(STATE))
     reply.mark_answered(state, "c1")
-    saved = json.loads((tmp_path / "latest.json").read_text(encoding="utf-8"))
+    saved = reply.load_state()
     c1 = next(c for c in saved["comments"] if c["id"] == "c1")
     assert c1["answered"] and c1["replies"] == 1
     assert [c["id"] for c in reply.pending(saved)] == ["c2"]

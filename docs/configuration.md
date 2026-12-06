@@ -33,6 +33,9 @@ over `.env` (handy for a one-off test).
 | `VS_WEB_USER` | server (web container) | `uid:gid` of the owner of `VS_SERVER_DIR` | `1000:1000` |
 | `VS_SECRETS_SOCKET` | server (secret broker) | Socket between the host and the web container; default `run/secrets.sock` | |
 | `VS_WEB_USERS` | server (web page) | Authentik user names or e-mails allowed, comma separated; empty: nobody | `alice` |
+| `VS_WEB_ACCESS` | server (web page) | Who may see or change which account, see [Several accounts](#several-accounts-per-platform). Empty: no restriction | `alice:*;bob:youtube=ChannelA:read` |
+| `VS_YOUTUBE_ACCOUNTS`, `VS_TIKTOK_ACCOUNTS`, `VS_INSTAGRAM_ACCOUNTS` | server, PC (authorization) | Accounts (channels) of the platform besides `default`, comma separated | `ChannelA,Other` |
+| `VS_DEFAULT_ACCOUNT_YOUTUBE`, `…_TIKTOK`, `…_INSTAGRAM` | server | Account used when none is asked; empty: `default` | `ChannelA` |
 
 Format: `KEY=value`, one per line; `#` for comments; optional quotes; no variable expansion
 (backslashes in Windows paths are kept as they are).
@@ -48,7 +51,61 @@ Under `VS_GOPASS_PREFIX`, each entry holds the compact JSON of one secret, read 
 | `<prefix>/youtube/token` | YouTube token (with refresh token) | yes, on every refresh |
 | `<prefix>/tiktok/app` | `{"client_key": "...", "client_secret": "..."}` | no |
 | `<prefix>/tiktok/token` | TikTok tokens and expiry dates | yes, every 24 h |
+| `<prefix>/<platform>/<account>/token` | Token of an additional account (same content as the entry above) | yes |
+| `<prefix>/instagram/token` | Instagram token | yes |
 | `<prefix>/web/proxy` | Secret shared with the reverse proxy, created on the server by `server.py --init` | no |
+
+## Several accounts per platform
+
+Each platform can have several accounts (channels). The one that existed before is called
+**`default`**: it keeps its entries and nothing changes while no other account is declared. Others
+are declared in `.env` and get their own token; the application credentials (`youtube/client_secret`,
+`tiktok/app`) are shared by all accounts of a platform.
+
+```
+VS_YOUTUBE_ACCOUNTS=ChannelA
+VS_TIKTOK_ACCOUNTS=ChannelA
+```
+
+- A name is letters, digits, `-` and `_` (40 at most). `default`, `token`, `app` and `client_secret`
+  are reserved. Case does not matter when asking for an account.
+- Token of an account: `<prefix>/youtube/ChannelA/token` (gopass), `secrets/accounts/ChannelA/…` (files).
+- Authorize: `tools\deploy\auth_tunnel.ps1 youtube -Account ChannelA`. The server records which channel
+  (YouTube), TikTok account or Instagram account was authorized, and **refuses to attach the name to
+  another one** later (add `-ReplaceAccount` to do it on purpose). Before each YouTube upload, the
+  channel behind the token is compared with the recorded one.
+- Without `--account`, the scripts use `VS_DEFAULT_ACCOUNT_<PLATFORM>`, otherwise `default`.
+- Changing `VS_DEFAULT_ACCOUNT_<PLATFORM>` moves what “no account” means, not the files: the old
+  channel keeps its logs and statistics under `default` and stays reachable by its name. A video already
+  published (plain key) that names no account is counted as published and is not sent again to the new
+  default channel; naming the account in `publish.json` or `--account` sends it. `RETOURS.md` and the
+  page without parameters then describe the new default channel.
+- `selftest.py` lists the accounts and checks each token.
+
+Which account a video goes to: [metadata.md](metadata.md). Statistics per account:
+[statistics.md](statistics.md#files-on-the-server-stats-excluded-from-git). Choosing the account on
+the web page: [web.md](web.md#several-accounts).
+
+### Rights on the web page (`VS_WEB_ACCESS`)
+
+```
+VS_WEB_ACCESS=alice:*;bob:youtube=ChannelA,tiktok=ChannelA:read;carol:youtube=*
+```
+
+Entries are separated by `;`: `user : grants [: read]`. Grants are `*` or `platform=account` pairs
+(`*` allowed as account); `:read` lets the user look without changing anything. A user may have
+several entries.
+
+- Nothing set: as before, every user of `VS_WEB_USERS` may do everything.
+- Set: a user who is named only gets what is written. A user of `VS_WEB_USERS` who is not named keeps
+  full access.
+- Access without sign-in (`VS_WEB_LOCAL_HOST`) is **read only** on every account as soon as
+  `VS_WEB_ACCESS` is set.
+- The server checks every request. A refused or unknown account both answer 403 "Account not
+  available", so the list of accounts is not shown.
+- Video projects (`publish.json`) belong to no account: changing one needs write access to at least
+  one account.
+- A syntax error stops the server at start, with the faulty entry in the message.
 
 Initial copy from a `secrets/` folder: `py tools\secrets\push_secrets.py --apply`.
 Check on the server: `.venv/bin/python tools/publish/selftest.py --online`.

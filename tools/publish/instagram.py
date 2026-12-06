@@ -16,6 +16,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import accounts
 from common import (video_for, PublishError, caption_for, die, load_meta, load_secret, log, now_iso,
                     platform_meta, published_entry, record, resolve_cover, save_secret)
 
@@ -75,15 +76,22 @@ def _identify(token: str) -> dict:
     raise PublishError("Token not recognized.\n  " + "\n  ".join(errors))
 
 
-def set_token(token: str) -> dict:
+def set_token(token: str, account: str | None = None, replace: bool = False) -> dict:
+    account = accounts.resolve(P, account)
     data = {"access_token": token, **_identify(token), "obtained_at": now_iso()}
-    save_secret(TOKEN_NAME, data)
-    log(P, f"Token saved for @{data['username']} (id {data['user_id']}, mode {data['mode']}).")
+    before = load_secret(TOKEN_NAME, required=False, account=account)
+    if before and before.get("user_id") and before["user_id"] != data["user_id"] and not replace:
+        raise PublishError(f"Account \"{account}\" is @{before.get('username')}, but this token is for "
+                           f"@{data['username']}. Nothing saved. Add --replace-account to change it.")
+    save_secret(TOKEN_NAME, data, account)
+    log(P, f"Token of account \"{account}\" saved for @{data['username']} "
+           f"(id {data['user_id']}, mode {data['mode']}).")
     return data
 
 
-def get_token() -> dict:
-    tok = load_secret(TOKEN_NAME)
+def get_token(account: str | None = None) -> dict:
+    account = accounts.resolve(P, account)
+    tok = load_secret(TOKEN_NAME, account=account)
     tok.setdefault("mode", "instagram")  # tokens saved before the unified mode was added
     if tok["mode"] != "instagram":
         return tok  # system-user token: never expires
@@ -93,13 +101,13 @@ def get_token() -> dict:
         r = _check(_requests().get(f"{HOSTS['instagram']}/refresh_access_token", timeout=60, params={
             "grant_type": "ig_refresh_token", "access_token": tok["access_token"]}))
         tok.update(access_token=r["access_token"], obtained_at=now_iso())
-        save_secret(TOKEN_NAME, tok)
+        save_secret(TOKEN_NAME, tok, account)
     return tok
 
 
 # ------------------------------------------------------------------- publishing
 def publish(video: Path, meta: dict, *, private: bool = False, dry_run: bool = False,
-            **_ignored) -> dict:
+            account: str | None = None, **_ignored) -> dict:
     if private:
         raise PublishError("Instagram has no private publishing: skipped in test mode.")
     pm = platform_meta(meta, P)
@@ -118,7 +126,7 @@ def publish(video: Path, meta: dict, *, private: bool = False, dry_run: bool = F
         log(P, "Dry run:\n" + json.dumps(params, ensure_ascii=False, indent=2))
         return {}
 
-    tok = get_token()
+    tok = get_token(account)
     token, uid, mode = tok["access_token"], tok["user_id"], tok["mode"]
     size = video.stat().st_size
 
@@ -159,16 +167,19 @@ def main() -> None:
     ap.add_argument("video", nargs="?", type=Path)
     ap.add_argument("--meta", type=Path)
     ap.add_argument("--set-token", metavar="TOKEN")
+    ap.add_argument("--account", help="account to use; default: VS_DEFAULT_ACCOUNT_INSTAGRAM or default")
+    ap.add_argument("--replace-account", action="store_true",
+                    help="with --set-token: let this name point to another Instagram account")
     ap.add_argument("--whoami", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
     try:
         if a.set_token:
-            set_token(a.set_token.strip())
+            set_token(a.set_token.strip(), a.account, replace=a.replace_account)
             return
         if a.whoami:
-            t = get_token()
+            t = get_token(a.account)
             info = api("GET", t["user_id"], t["access_token"], t["mode"],
                        fields="username,media_count" + (",account_type" if t["mode"] == "instagram" else ""))
             log(P, f"mode {t['mode']} | " + json.dumps(info, ensure_ascii=False))
@@ -176,13 +187,14 @@ def main() -> None:
         if not a.video:
             ap.error("video path required")
         video = video_for(a.video)
-        prev = published_entry(video, P)
+        account = accounts.resolve(P, a.account)
+        prev = published_entry(video, P, account)
         if prev and not a.force and not a.dry_run:
             log(P, f"Already published ({prev.get('url') or 'manually'}). Use --force to upload again.")
             return
-        res = publish(video, load_meta(video, a.meta), dry_run=a.dry_run)
+        res = publish(video, load_meta(video, a.meta), dry_run=a.dry_run, account=a.account)
         if res:
-            record(video, P, res)
+            record(video, P, res, account)
     except PublishError as e:
         die(f"[{P}] ERROR: {e}")
 
