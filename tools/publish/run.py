@@ -70,10 +70,12 @@ def _published(video: Path, meta: dict, platform: str, account: str, override: d
     return None if named else published_entry(video, platform)
 
 
-def _missing_choice(video: Path, meta: dict, platforms: list[str], override: dict | None) -> list[str]:
+def _missing_choice(video: Path, meta: dict, platforms: list[str], override: dict | None,
+                    unattended: bool = False) -> list[str]:
     """Platforms with several accounts where nothing names the one to use. A platform the video was
     already published on (plain key, before accounts existed) is not asked again."""
-    return [p for p in accounts.unchosen(meta, platforms, override) if not published_entry(video, p)]
+    return [p for p in accounts.unchosen(meta, platforms, override, unattended=unattended)
+            if not published_entry(video, p)]
 
 
 def _ask_accounts(video: Path, platform: str) -> list[str]:
@@ -100,10 +102,10 @@ def _ask_accounts(video: Path, platform: str) -> list[str]:
 def _due(video: Path, platforms: list[str], override: dict | None = None) -> bool:
     try:
         meta = load_meta(video)
-        missing = _missing_choice(video, meta, platforms, override)
+        missing = _missing_choice(video, meta, platforms, override, unattended=True)
         if missing:
             raise PublishError(f"{', '.join(missing)}: several accounts, none chosen "
-                               '(publish.json "accounts" or --account)')
+                               '(publish.json "accounts", or VS_DEFAULT_ACCOUNT_<PLATFORM> in .env)')
         return is_due(meta) and any(
             not _published(video, meta, p, acc, override) and gave_up(video, meta, p, acc) is None
             for p, acc in accounts.targets(meta, platforms, override))
@@ -169,11 +171,12 @@ def _run(ap, a) -> int:
             continue
         try:
             chosen = dict(override)
-            for p in _missing_choice(video, meta, platforms, override):
+            for p in _missing_choice(video, meta, platforms, override, unattended=not interactive):
                 if not interactive:
                     raise PublishError(
                         f"{video.name}: several {p} accounts ({', '.join(accounts.configured(p))}) and none "
-                        f'chosen: add "accounts": {{"{p}": "<name>"}} to publish.json, or --account {p}=<name>.')
+                        f'chosen: add "accounts": {{"{p}": "<name>"}} to publish.json, --account {p}=<name>, '
+                        f"or set VS_DEFAULT_ACCOUNT_{p.upper()} in .env for unattended runs.")
                 chosen[p] = _ask_accounts(video, p)
             slots = accounts.targets(meta, platforms, chosen)
         except PublishError as e:  # unknown or missing account: nothing is published for this video

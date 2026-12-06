@@ -114,14 +114,17 @@ def targets(meta: dict, platforms: list[str], override: dict[str, list[str]] | N
 
 
 def unchosen(meta: dict, platforms: list[str], override: dict[str, list[str]] | None = None,
-             get=None) -> list[str]:
+             get=None, unattended: bool = False) -> list[str]:
     """Platforms with several accounts for which nothing says which one (neither --account nor publish.json).
 
     With a single account configured there is nothing to choose: it is used. The upload commands
     (run.py) make the choice formal for the others instead of falling back to a default.
+    unattended (the server timer, nobody to ask): VS_DEFAULT_ACCOUNT_<PLATFORM>, set on purpose in .env,
+    counts as the choice for a video that names none.
     """
     named = set(override or {}) | set(meta_accounts(meta))
-    return [p for p in platforms if p not in named and len(configured(p, get)) > 1]
+    return [p for p in platforms if p not in named and len(configured(p, get)) > 1
+            and not (unattended and ((get or _get)(f"VS_DEFAULT_ACCOUNT_{p.upper()}") or "").strip())]
 
 
 def resolve(platform: str, account: str | None = None, get=None) -> str:

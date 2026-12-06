@@ -476,3 +476,21 @@ def test_a_single_account_needs_no_question(tmp_path, monkeypatch):
     assert accounts.unchosen({}, ["youtube"]) == []
     assert accounts.unchosen({"accounts": {"youtube": "A"}}, ["youtube"], None, env(VS_YOUTUBE_ACCOUNTS="A,B")) == []
     assert accounts.unchosen({}, ["youtube"], None, env(VS_YOUTUBE_ACCOUNTS="A")) == ["youtube"]
+
+
+def test_the_timer_uses_the_default_account_set_on_purpose(tmp_path, monkeypatch):
+    """VS_DEFAULT_ACCOUNT_YOUTUBE in .env is the formal choice for unattended runs; a person is still asked."""
+    video = _plain_video(tmp_path)
+    monkeypatch.setenv("VS_YOUTUBE_ACCOUNTS", "ChannelB")
+    meta = json.loads((video.parent.parent / "publish.json").read_text(encoding="utf-8"))
+    assert accounts.unchosen(meta, ["youtube"], unattended=True) == ["youtube"]       # nothing set: refused
+    monkeypatch.setenv("VS_DEFAULT_ACCOUNT_YOUTUBE", "default")
+    assert accounts.unchosen(meta, ["youtube"], unattended=True) == []                # set: it is the choice
+    assert accounts.unchosen(meta, ["youtube"]) == ["youtube"]                        # a person is still asked
+    monkeypatch.setattr(run, "lock_path", lambda name: video.parent / name)
+    monkeypatch.setattr(notify, "after_run", lambda *a, **k: None)
+    seen = []
+    monkeypatch.setitem(run.PUBLISHERS, "youtube", lambda v, m, **k: seen.append(k["account"]) or {"id": "x"})
+    monkeypatch.setattr("sys.stdin", type("NoTty", (), {"isatty": lambda self: False})())
+    monkeypatch.setattr("sys.argv", ["run.py", str(video), "--platforms", "youtube"])
+    assert run.main() == 0 and seen == ["default"]

@@ -78,7 +78,8 @@ VS_TIKTOK_ACCOUNTS=ChannelA
   named, never guessed. `push_video.ps1` asks which one(s) (or `-Account youtube=ChannelA,tiktok=Other`)
   and writes the answer into `publish.json`; `run.py` run by hand asks in the terminal, or takes
   `--account`; the server timer refuses a video that names none (it is logged and skipped, nothing is
-  published). With a single account for the platform, nothing is asked: it is used. A platform the
+  published) unless `VS_DEFAULT_ACCOUNT_<PLATFORM>` is set in `.env`: that is then the choice made on
+  purpose for unattended runs (a person running the commands is still asked). With a single account for the platform, nothing is asked: it is used. A platform the
   video was already published on is not asked again.
 - Other scripts (statistics, replies, lessons) without `--account` use `VS_DEFAULT_ACCOUNT_<PLATFORM>`, otherwise `default`.
 - Changing `VS_DEFAULT_ACCOUNT_<PLATFORM>` moves what “no account” means, not the files: the old
