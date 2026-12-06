@@ -27,7 +27,16 @@ const when = (iso) => {
   if (!iso || Number.isNaN(d.getTime())) return "";
   return d.toLocaleString("en-GB", iso.length === 10 ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" });
 };
-const delta = (n) => (n ? el("span", { class: n > 0 ? "delta" : "delta neg" }, ` ${n > 0 ? "+" : ""}${num(n)}`) : null);
+// 10,141 -> 10.1k, 1,200,000 -> 1.2M (below 10,000 the full number); the full number is in the title
+const short = (n) => {
+  if (n === null || n === undefined) return "—";
+  const round = (x) => (x >= 100 ? Math.round(x) : Math.round(x * 10) / 10);
+  const abs = Math.abs(n);
+  if (abs >= 1e6) return `${round(n / 1e6)}M`;
+  if (abs >= 1e4) return `${round(n / 1e3)}k`;
+  return num(n);
+};
+const delta = (n, format = num) => (n ? el("span", { class: n > 0 ? "delta" : "delta neg" }, ` ${n > 0 ? "+" : ""}${format(n)}`) : null);
 const safeUrl = (url) => (typeof url === "string" && url.startsWith("https://") ? url : null);
 const link = (url, label) => (safeUrl(url) ? el("a", { href: url, target: "_blank", rel: "noopener" }, label) : null);
 
@@ -287,10 +296,12 @@ function tile(label, value, ...sub) {
 }
 
 // one figure of a channel tile; details: [key, build] for the tooltip of this figure only
-function figure(label, value, base, change, details) {
-  const node = el("div", { class: "fig" }, el("div", { class: "label" }, label), el("div", { class: "value" }, value),
-    el("div", { class: "muted" }, el("span", { class: "base" }, base),
-      change ? el("span", { class: "change" }, el("span", { class: "base" }, " · "), delta(change), " in 24 h") : null));
+function figure(label, count, base, change, details) {
+  const node = el("div", { class: "fig" },
+    el("div", { class: "label" }, label),
+    el("div", { class: "value", title: num(count) }, short(count)),
+    el("div", { class: "muted" }, base),
+    change ? el("div", { class: "muted change" }, delta(change, short), " in 24 h") : null);
   return details ? detailed(node, details[0], details[1]) : node;
 }
 
@@ -771,16 +782,16 @@ function render() {
     const youtube = platform === "youtube"; // subscribers; no "following" or account likes
     const figures = [];
     if (t) {
-      figures.push(figure("Views", num(t.views), `${t.videos} video(s) · ${num(t.likes)} likes`, t.delta24,
+      figures.push(figure("Views", t.views, `${t.videos} video(s) · ${short(t.likes)} likes`, t.delta24,
         youtube ? [`viewers ${account}`, () => viewerDetails(account)] : null));
     }
     if (a) {
-      figures.push(figure(youtube ? "Subscribers" : "Followers", num(a.followers),
-        youtube ? `${num(a.videos)} public video(s)` : `following ${num(a.following)} · ${num(a.likes)} likes in total`, a.delta24,
+      figures.push(figure(youtube ? "Subscribers" : "Followers", a.followers,
+        youtube ? `${short(a.videos)} public video(s)` : `following ${short(a.following)} · ${short(a.likes)} likes`, a.delta24,
         [`${platform} ${account}`, youtube ? () => subscriberDetails(account) : () => followerDetails(a)]));
     }
     tiles.push(el("div", { class: "tile channel" },
-      el("div", { class: `chantitle plat ${platform}` }, manyOf(platform) ? `${NAMES[platform]} · ${account}` : NAMES[platform]),
+      el("div", { class: `chantitle plat ${platform}`, title: `${NAMES[platform]} · ${account}` }, manyOf(platform) ? `${NAMES[platform]} · ${account}` : NAMES[platform]),
       el("div", { class: "figures" }, figures)));
   }
   if (!channels().length) tiles.push(el("p", { class: "muted" }, "No channel ticked: open the Channels list."));
