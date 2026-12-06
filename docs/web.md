@@ -34,7 +34,9 @@ Home network ─► local DNS ─────► Traefik ── private ranges �
 
 The page shows the channels ticked in the **Channels** list at the top (all the channels the user may
 see, grouped by platform, with the name recorded at authorization). The address follows the ticks
-without reloading the page, and opening an address ticks them:
+without reloading the page, and opening an address ticks them. The list has a fixed width: the
+channels ticked are shown in full, by platform, in the tooltip that opens when the mouse is over it
+(or when it has the keyboard focus):
 
 ```
 https://videos.example.com/?youtube=ChannelA,ChannelB&tiktok=ChannelA&instagram=

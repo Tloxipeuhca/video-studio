@@ -11,6 +11,12 @@ editing script, so the pipeline is not tied to a type of content.
 Publishing to **Instagram** is also implemented (`tools/publish/instagram.py`). It is not
 enabled by default and is currently untested: the account used to test it was suspended by Meta.
 
+**Several channels per platform**: each platform can have several accounts (channels), declared in
+`.env` (`VS_YOUTUBE_ACCOUNTS=...`) and authorized once each. A video goes to the accounts named in its
+`publish.json` (`"accounts"`), statistics are kept per account, and the web page has a **Channels** list
+to tick the channels to show. See [docs/configuration.md](docs/configuration.md#several-accounts-per-platform),
+[docs/platforms.md](docs/platforms.md) and [docs/web.md](docs/web.md#several-accounts).
+
 ## Architecture
 
 ```
