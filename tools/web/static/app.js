@@ -32,7 +32,7 @@ const short = (n) => {
   if (n === null || n === undefined) return "—";
   const round = (x) => (x >= 100 ? Math.round(x) : Math.round(x * 10) / 10);
   const abs = Math.abs(n);
-  if (abs >= 1e6) return `${round(n / 1e6)}M`;
+  if (abs >= 1e6 || Math.round(abs / 1e3) >= 1000) return `${round(n / 1e6)}M`; // 999,999 -> 1M, not 1000k
   if (abs >= 1e4) return `${round(n / 1e3)}k`;
   return num(n);
 };
