@@ -108,7 +108,11 @@ function syncUrl() {
   const names = [...new Set(channels().map((c) => c.account))];
   document.title = names.length ? `video-studio — ${names.join(" / ")}` : "video-studio";
   const label = $("chan-label");
-  if (label) label.textContent = names.length ? `Channels: ${names.join(", ")}` : "Channels: none";
+  if (label) {
+    label.textContent = names.length ? `Channels: ${names.join(", ")}` : "Channels: none";
+    // the width is fixed: the full list is in the tooltip
+    label.title = channels().length ? channels().map((c) => `${NAMES[c.platform]}: ${c.account}`).join(String.fromCharCode(10)) : "No channel ticked";
+  }
 }
 
 function buildPicker() {

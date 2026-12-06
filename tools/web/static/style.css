@@ -15,7 +15,7 @@ h1 { font-size:22px; margin:0 } h2 { font-size:17px; margin:0 } h3 { font-size:1
 header .muted { margin-right:auto }
 .accounts { display:flex; gap:10px; flex-wrap:wrap; align-items:center }
 .chan-picker { position:relative; font-size:13px }
-.chan-picker summary { cursor:pointer; list-style:none; border:1px solid var(--line); border-radius:7px; background:var(--card); padding:4px 10px; color:var(--fg); max-width:320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.chan-picker summary { cursor:pointer; list-style:none; border:1px solid var(--line); border-radius:7px; background:var(--card); padding:4px 10px; color:var(--fg); width:210px; box-sizing:border-box; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .chan-picker summary::-webkit-details-marker { display:none }
 .chan-panel { position:absolute; z-index:20; top:calc(100% + 4px); left:0; min-width:240px; max-width:min(92vw,380px); background:var(--card); border:1px solid var(--line); border-radius:9px; padding:8px 12px; box-shadow:0 6px 20px rgba(0,0,0,.25) }
 .chan-panel fieldset { border:0; margin:0 0 6px; padding:0 }
