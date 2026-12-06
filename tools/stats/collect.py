@@ -558,8 +558,9 @@ def collect_recent(svc=None, account: str | None = None) -> int:
         svc = youtube.service(scope["youtube"])
     previous = load_state(scope, ("youtube",))
     if not previous.get("videos"):
+        # a new account has nothing to refresh until its first full run: not a failure of the timer
         log(P, f"No full collection yet for {scope['youtube']}: nothing to refresh.")
-        return 1
+        return 0
     uploads = svc.channels().list(part="contentDetails", mine=True).execute()["items"][0][
         "contentDetails"]["relatedPlaylists"]["uploads"]
     page = svc.playlistItems().list(part="contentDetails", playlistId=uploads, maxResults=RECENT_UPLOADS).execute()

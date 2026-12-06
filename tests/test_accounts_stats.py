@@ -184,3 +184,9 @@ def test_recent_sampling_goes_on_after_a_channel_fails(stats, monkeypatch):
     monkeypatch.setattr("sys.argv", ["collect.py", "--recent"])
     assert collect.main() == 1                      # the failure is reported…
     assert seen == ["default", "ChannelB", "Other"]  # …after every channel was tried
+
+
+def test_recent_sampling_of_a_new_account_is_not_a_failure(stats, monkeypatch):
+    """No full collection yet (account just added): nothing to refresh, and the timer must not fail."""
+    monkeypatch.setenv("VS_YOUTUBE_ACCOUNTS", "ChannelB")
+    assert collect.collect_recent(svc=object(), account="ChannelB") == 0
