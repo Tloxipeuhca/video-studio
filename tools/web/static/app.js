@@ -286,6 +286,14 @@ function tile(label, value, ...sub) {
     el("div", { class: "value" }, value), el("div", { class: "muted" }, ...sub));
 }
 
+// one figure of a channel tile; details: [key, build] for the tooltip of this figure only
+function figure(label, value, base, change, details) {
+  const node = el("div", { class: "fig" }, el("div", { class: "label" }, label), el("div", { class: "value" }, value),
+    el("div", { class: "muted" }, el("span", { class: "base" }, base),
+      change ? el("span", { class: "change" }, el("span", { class: "base" }, " · "), delta(change), " in 24 h") : null));
+  return details ? detailed(node, details[0], details[1]) : node;
+}
+
 // counter of the top of the page: on phones the small ones only keep their 24-hour change
 function counter(label, value, base, change) {
   return tile(label, value, el("span", { class: "base" }, base),
@@ -753,17 +761,27 @@ function render() {
   $("updated").textContent = data.collected_at ? `Counters of ${when(data.collected_at)}` : "No collection yet";
   $("errors").replaceChildren(...data.errors.map((e) => el("div", { class: "warn" }, e)));
   const tiles = [];
-  const named = (platform, account, text) => (manyOf(platform) ? `${NAMES[platform]} ${account} ${text}` : `${NAMES[platform]} ${text}`);
-  for (const { platform, account, t } of data.totals) {
-    const node = counter(named(platform, account, "views"), num(t.views), `${t.videos} video(s) · ${num(t.likes)} likes`, t.delta24);
-    node.classList.add("views");
-    tiles.push(platform === "youtube" ? detailed(node, `viewers ${account}`, () => viewerDetails(account)) : node);
+  // one tile per channel: its views and its subscribers/followers side by side, each with its own details
+  const keyed = new Map();
+  for (const row of [...data.totals, ...data.accounts]) {
+    const key = `${row.platform}:${row.account}`;
+    keyed.set(key, { ...keyed.get(key), platform: row.platform, account: row.account, ...(row.t ? { t: row.t } : { a: row.a }) });
   }
-  for (const { platform, account, a } of data.accounts) {
+  for (const { platform, account, t, a } of keyed.values()) {
     const youtube = platform === "youtube"; // subscribers; no "following" or account likes
-    const node = counter(named(platform, account, youtube ? "subscribers" : "followers"), num(a.followers),
-      youtube ? `${num(a.videos)} public video(s)` : `following ${num(a.following)} · ${num(a.likes)} likes in total`, a.delta24);
-    tiles.push(detailed(node, `${platform} ${account}`, youtube ? () => subscriberDetails(account) : () => followerDetails(a)));
+    const figures = [];
+    if (t) {
+      figures.push(figure("Views", num(t.views), `${t.videos} video(s) · ${num(t.likes)} likes`, t.delta24,
+        youtube ? [`viewers ${account}`, () => viewerDetails(account)] : null));
+    }
+    if (a) {
+      figures.push(figure(youtube ? "Subscribers" : "Followers", num(a.followers),
+        youtube ? `${num(a.videos)} public video(s)` : `following ${num(a.following)} · ${num(a.likes)} likes in total`, a.delta24,
+        [`${platform} ${account}`, youtube ? () => subscriberDetails(account) : () => followerDetails(a)]));
+    }
+    tiles.push(el("div", { class: "tile channel" },
+      el("div", { class: `chantitle plat ${platform}` }, manyOf(platform) ? `${NAMES[platform]} · ${account}` : NAMES[platform]),
+      el("div", { class: "figures" }, figures)));
   }
   if (!channels().length) tiles.push(el("p", { class: "muted" }, "No channel ticked: open the Channels list."));
   else if ((selected.youtube || []).length) tiles.push(counter("Comments to answer", num(data.pending.length), `YouTube · out of ${num(data.comments_total)} collected`));

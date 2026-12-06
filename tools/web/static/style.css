@@ -37,10 +37,10 @@ button.danger { color:var(--bad) }
 .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-top:16px }
 .tile, article { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:13px 15px }
 .label { color:var(--muted); font-size:13px }
-.tile.detailed { position:relative; cursor:help }
-.tile.detailed::after { content:"i"; position:absolute; top:9px; right:10px; width:16px; height:16px; border:1px solid var(--line); border-radius:50%; color:var(--muted); font:italic 11px/14px Georgia,serif; text-align:center }
-.tile.detailed:hover, .tile.detailed[aria-describedby] { border-color:var(--muted) }
-.tile.detailed .label { padding-right:20px }
+.tile.detailed, .fig.detailed { position:relative; cursor:help }
+.tile.detailed::after, .fig.detailed::after { content:"i"; position:absolute; top:9px; right:10px; width:16px; height:16px; border:1px solid var(--line); border-radius:50%; color:var(--muted); font:italic 11px/14px Georgia,serif; text-align:center }
+.tile.detailed:hover, .fig.detailed:hover, .tile.detailed[aria-describedby], .fig.detailed[aria-describedby] { border-color:var(--muted) }
+.tile.detailed .label, .fig.detailed .label { padding-right:20px }
 #tip { --tip-accent:#1d4ed8; position:absolute; z-index:5; max-height:min(76vh,600px); overflow:auto; overscroll-behavior:contain; background:var(--tip-bg); color:var(--fg); border:2px solid var(--tip-accent); border-radius:12px; font-size:13.5px;
   box-shadow:0 22px 60px rgb(0 0 0 / .55), 0 0 0 5px color-mix(in srgb, var(--tip-accent) 28%, transparent); animation:tip-in .12s ease-out }
 #tip:has(.tiphead.youtube) { --tip-accent:#c4302b }
@@ -281,8 +281,8 @@ form.studio .actions { justify-content:flex-start }
   .tile .value { font-size:20px; line-height:1.25 }
   .tiles .tile .base { display:none }
   .tiles .tile .change .delta { font-size:11px }
-  .tile.detailed::after { top:6px; right:6px; width:14px; height:14px; line-height:12px; font-size:10px }
-  .tile.detailed .label { padding-right:16px }
+  .tile.detailed::after, .fig.detailed::after { top:6px; right:6px; width:14px; height:14px; line-height:12px; font-size:10px }
+  .tile.detailed .label, .fig.detailed .label { padding-right:16px }
   nav { margin:12px 0 8px }
   nav .tab { flex:1 }
 
@@ -356,3 +356,9 @@ form.studio .actions { justify-content:flex-start }
 
 .chanline { display:flex; gap:10px; align-items:baseline; padding:3px 0 }
 .chanline .plat { min-width:72px; font-weight:600; background:none; border:0; padding:0; cursor:default }
+.tile.channel { grid-column:span 2; padding:11px 15px }
+.chantitle { font-size:13px; font-weight:650; margin-bottom:6px }
+.figures { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:14px }
+.fig { min-width:0; padding:2px 0 }
+.fig.detailed { padding-right:2px }
+@media (max-width:1000px) { .tiles .tile.channel { grid-column:1 / -1 } .tile.channel .figures { grid-template-columns:1fr 1fr; gap:8px } }
