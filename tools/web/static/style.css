@@ -34,7 +34,7 @@ button.busy::before { content:""; display:inline-block; width:.9em; height:.9em;
 button.primary { background:var(--accent); border-color:var(--accent); color:var(--bg); font-weight:600 }
 button.danger { color:var(--bad) }
 :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
-.tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-top:16px }
+.tiles { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; margin-top:16px } /* up to 5 tiles in a row */
 .tile, article { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:13px 15px }
 .label { color:var(--muted); font-size:13px }
 .tile.detailed, .fig.detailed { position:relative; cursor:help }
@@ -356,9 +356,10 @@ form.studio .actions { justify-content:flex-start }
 
 .chanline { display:flex; gap:10px; align-items:baseline; padding:3px 0 }
 .chanline .plat { min-width:72px; font-weight:600; background:none; border:0; padding:0; cursor:default }
-.tile.channel { grid-column:span 2; padding:11px 15px }
+.tile.channel { padding:11px 13px }
 .chantitle { font-size:13px; font-weight:650; margin-bottom:6px }
-.figures { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:14px }
+.figures { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
 .fig { min-width:0; padding:2px 0 }
 .fig.detailed { padding-right:2px }
 @media (max-width:1000px) { .tiles .tile.channel { grid-column:1 / -1 } .tile.channel .figures { grid-template-columns:1fr 1fr; gap:8px } }
+@media (min-width:1001px) and (max-width:1300px) { .tiles { grid-template-columns:repeat(3,minmax(0,1fr)) } } /* 5 across only when there is room */
