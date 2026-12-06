@@ -110,8 +110,7 @@ function syncUrl() {
   const label = $("chan-label");
   if (label) {
     label.textContent = names.length ? `Channels: ${names.join(", ")}` : "Channels: none";
-    // the width is fixed: the full list is in the tooltip
-    label.title = channels().length ? channels().map((c) => `${NAMES[c.platform]}: ${c.account}`).join(String.fromCharCode(10)) : "No channel ticked";
+    label.removeAttribute("title"); // the details are in the page tooltip (channelDetails)
   }
 }
 
@@ -129,11 +128,19 @@ function buildPicker() {
       }),
       el("span", {}, a.label ? `${a.name} — ${a.label}` : a.name),
       a.write ? null : el("span", { class: "readonly", title: "You can look, not change" }, "read only"))))));
-  const picker = el("details", { class: "chan-picker" }, el("summary", { id: "chan-label" }, "Channels"), panel);
+  const picker = el("details", { class: "chan-picker" }, detailed(el("summary", { id: "chan-label" }, "Channels"), "channels", channelDetails, { hoverOnly: true }), panel);
   box.append(picker);
   document.addEventListener("pointerdown", (e) => { if (!picker.contains(e.target)) picker.open = false; });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") picker.open = false; });
   syncUrl();
+}
+
+// what the fixed-width button cannot show: every channel ticked, by platform (page tooltip)
+function channelDetails() {
+  const rows = PLATFORMS.filter((p) => (selected[p] || []).length).map((p) => el("div", { class: "chanline" },
+    el("span", { class: `plat ${p}` }, NAMES[p]), el("span", {}, selected[p].join(", "))));
+  return [tipHead("Channels shown", `${channels().length} ticked`, ""),
+    ...(rows.length ? rows : [nothing("No channel ticked: open the list to tick some.")])];
 }
 
 const channelCount = () => PLATFORMS.reduce((n, p) => n + accountInfo[p].accounts.length, 0);

@@ -353,3 +353,6 @@ form.studio .actions { justify-content:flex-start }
   th, td { padding:5px 4px }
   footer { font-size:11px }
 }
+
+.chanline { display:flex; gap:10px; align-items:baseline; padding:3px 0 }
+.chanline .plat { min-width:72px; font-weight:600; background:none; border:0; padding:0; cursor:default }
