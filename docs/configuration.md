@@ -74,7 +74,13 @@ VS_TIKTOK_ACCOUNTS=ChannelA
   (YouTube), TikTok account or Instagram account was authorized, and **refuses to attach the name to
   another one** later (add `-ReplaceAccount` to do it on purpose). Before each YouTube upload, the
   channel behind the token is compared with the recorded one.
-- Without `--account`, the scripts use `VS_DEFAULT_ACCOUNT_<PLATFORM>`, otherwise `default`.
+- **Uploading** (`run.py`, `push_video.ps1`): when a platform has several accounts, the account must be
+  named, never guessed. `push_video.ps1` asks which one(s) (or `-Account youtube=ChannelA,tiktok=Other`)
+  and writes the answer into `publish.json`; `run.py` run by hand asks in the terminal, or takes
+  `--account`; the server timer refuses a video that names none (it is logged and skipped, nothing is
+  published). With a single account for the platform, nothing is asked: it is used. A platform the
+  video was already published on is not asked again.
+- Other scripts (statistics, replies, lessons) without `--account` use `VS_DEFAULT_ACCOUNT_<PLATFORM>`, otherwise `default`.
 - Changing `VS_DEFAULT_ACCOUNT_<PLATFORM>` moves what “no account” means, not the files: the old
   channel keeps its logs and statistics under `default` and stays reachable by its name. A video already
   published (plain key) that names no account is counted as published and is not sent again to the new

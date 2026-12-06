@@ -33,7 +33,7 @@ Each video folder has a `publish.json`. Paths are relative to that folder.
 | `thumbnail` | No | Reference cover image |
 | `cover_time_ms` | No | Position in the video used when an image cannot be sent |
 | `cover_url` | No | Public image URL (the only way to send it to Instagram) |
-| `accounts` | No | Account (channel) of each platform: `{"youtube": "ChannelA", "tiktok": ["A", "B"]}`. A list publishes the video once on each account. Without it, the default account ([configuration.md](configuration.md#several-accounts-per-platform)). `--account youtube=X` on the command line takes priority |
+| `accounts` | No | Account (channel) of each platform: `{"youtube": "ChannelA", "tiktok": ["A", "B"]}`. A list publishes the video once on each account. Without it: the only account if the platform has one, otherwise the upload commands ask (the timer refuses) ([configuration.md](configuration.md#several-accounts-per-platform)). `--account youtube=X` on the command line takes priority |
 | `schedule` | No | Automatic publishing time on the server, ISO 8601: `2026-11-28T18:00` (server local time) or `2026-11-28T18:00+01:00`. Without it, manual publishing only. Written by `push_video.ps1 -Schedule` |
 
 Each `youtube`, `tiktok` (and `instagram`) block can override these fields for its platform, and add:

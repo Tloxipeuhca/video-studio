@@ -9,7 +9,10 @@
 #   it. -Force overwrites it anyway.
 # -Schedule writes "schedule" into publish.json (server local time if no time zone) before sending:
 #           the server timer publishes at that time. Without "schedule", publishing is manual only.
-param([Parameter(Mandatory = $true)][string]$Folder, [string]$Schedule = "", [string]$Target = "", [switch]$Force)
+#   -Account youtube=ChannelA,tiktok=Other: account of each platform (written into publish.json). When a platform has
+#            several accounts in .env and publish.json does not name one, the script asks which one.
+param([Parameter(Mandatory = $true)][string]$Folder, [string]$Schedule = "", [string]$Target = "", [switch]$Force,
+      [ValidatePattern('^[A-Za-z0-9_=,-]{0,200}$')][string]$Account = "")
 . "$PSScriptRoot\common.ps1"
 if (-not $Target) { $Target = $DefaultTarget }
 
@@ -43,6 +46,36 @@ if ($Schedule) {
     & $py -c "import json,sys; p=sys.argv[1]; d=json.load(open(p,encoding='utf-8')); d['schedule']=sys.argv[2]; open(p,'w',encoding='utf-8').write(json.dumps(d,ensure_ascii=False,indent=2)+'\n')" $meta $Schedule
     if ($LASTEXITCODE -ne 0) { throw "Could not write schedule" }
     Write-Host "schedule = $Schedule" -ForegroundColor Cyan
+}
+
+# Accounts: nothing is guessed when a platform has several. The answer goes into publish.json.
+$py = Join-Path $Root ".venv\Scripts\python.exe"; if (-not (Test-Path $py)) { $py = "python" }
+$given = @{}
+foreach ($item in ($Account -split ",")) { if ($item -match "^(youtube|tiktok|instagram)=(.+)$") { $given[$Matches[1]] = $Matches[2] } }
+$already = (Get-Content $meta -Raw -Encoding UTF8 | ConvertFrom-Json).accounts
+$logged = if (Test-Path (Join-Path $full "published.json")) { Get-Content (Join-Path $full "published.json") -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+foreach ($platform in @("youtube", "tiktok") + $(if ($json.instagram) { @("instagram") } else { @() })) {
+    $names = @("default") + @(($Config["VS_$($platform.ToUpper())_ACCOUNTS"] -split ",") | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $named = $already -and $already.PSObject.Properties.Name -contains $platform
+    $done = $logged -and $logged.PSObject.Properties.Name -contains $platform
+    $choice = $null
+    if ($given.ContainsKey($platform)) { $choice = $given[$platform] }
+    elseif ($names.Count -gt 1 -and -not $named -and -not $done) {
+        Write-Host "`nSeveral $platform accounts: which one(s) for this video?" -ForegroundColor Yellow
+        for ($i = 0; $i -lt $names.Count; $i++) { Write-Host ("  {0}. {1}" -f ($i + 1), $names[$i]) }
+        $answer = Read-Host "Number(s), comma separated"
+        $picked = @($answer -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        if (-not $picked.Count -or ($picked | Where-Object { $_ -notmatch '^\d+$' -or [int]$_ -lt 1 -or [int]$_ -gt $names.Count })) {
+            throw "No valid $platform account chosen: nothing was sent."
+        }
+        $choice = ($picked | ForEach-Object { $names[[int]$_ - 1] }) -join ","
+    }
+    if ($choice) {
+        & $py -c "import json,sys; p=sys.argv[1]; d=json.load(open(p,encoding='utf-8')); a=d.setdefault('accounts',{}); v=sys.argv[3].split(','); a[sys.argv[2]]=v[0] if len(v)==1 else v; open(p,'w',encoding='utf-8').write(json.dumps(d,ensure_ascii=False,indent=2)+'
+')" $meta $platform $choice
+        if ($LASTEXITCODE -ne 0) { throw "Could not write the $platform account" }
+        Write-Host "$platform account(s) = $choice" -ForegroundColor Cyan
+    }
 }
 
 Write-Host "=== Sending $rel to $Target ===" -ForegroundColor Cyan

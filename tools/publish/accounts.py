@@ -113,6 +113,17 @@ def targets(meta: dict, platforms: list[str], override: dict[str, list[str]] | N
     return pairs
 
 
+def unchosen(meta: dict, platforms: list[str], override: dict[str, list[str]] | None = None,
+             get=None) -> list[str]:
+    """Platforms with several accounts for which nothing says which one (neither --account nor publish.json).
+
+    With a single account configured there is nothing to choose: it is used. The upload commands
+    (run.py) make the choice formal for the others instead of falling back to a default.
+    """
+    named = set(override or {}) | set(meta_accounts(meta))
+    return [p for p in platforms if p not in named and len(configured(p, get)) > 1]
+
+
 def resolve(platform: str, account: str | None = None, get=None) -> str:
     """Canonical name of the account to use (None or empty: the default one)."""
     if not account or not account.strip():

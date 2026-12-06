@@ -425,3 +425,54 @@ def test_broker_with_an_invalid_account_list_refuses_and_keeps_serving(tmp_path,
     store = FileStore(tmp_path)
     assert ask(store, op="put", name="youtube.token.json", data=TOKEN) == {"ok": True}  # plain names still work
     assert not ask(store, op="get", name="youtube.token.json@ChannelA")["ok"]
+
+
+def _plain_video(tmp_path):
+    d = tmp_path / "videos" / "2026-12-02_plain"
+    (d / "output").mkdir(parents=True)
+    (d / "output" / "clip.mp4").write_bytes(b"x")
+    (d / "publish.json").write_text(json.dumps({"video": "output/clip.mp4", "title": "t"}), encoding="utf-8")
+    return d / "output" / "clip.mp4"
+
+
+def test_several_accounts_and_none_chosen_is_refused(tmp_path, monkeypatch):
+    video = _plain_video(tmp_path)
+    monkeypatch.setenv("VS_YOUTUBE_ACCOUNTS", "ChannelB")
+    monkeypatch.setattr(run, "lock_path", lambda name: video.parent / name)
+    monkeypatch.setattr(notify, "after_run", lambda *a, **k: None)
+    seen = []
+    monkeypatch.setitem(run.PUBLISHERS, "youtube", lambda v, m, **k: seen.append(k["account"]) or {"id": "x"})
+    monkeypatch.setattr("sys.stdin", type("NoTty", (), {"isatty": lambda self: False})())
+    monkeypatch.setattr("sys.argv", ["run.py", str(video), "--platforms", "youtube"])
+    assert run.main() == 1 and seen == []                       # asked formally, nobody to answer
+    assert run._due(video, ["youtube"]) is False                  # the timer skips it
+    monkeypatch.setattr("sys.argv", ["run.py", str(video), "--platforms", "youtube", "--account", "youtube=ChannelB"])
+    assert run.main() == 0 and seen == ["ChannelB"]            # named on the command line
+
+
+def test_a_person_is_asked_which_account(tmp_path, monkeypatch):
+    video = _plain_video(tmp_path)
+    monkeypatch.setenv("VS_YOUTUBE_ACCOUNTS", "ChannelB,Other")
+    monkeypatch.setattr(run, "lock_path", lambda name: video.parent / name)
+    monkeypatch.setattr(notify, "after_run", lambda *a, **k: None)
+    seen = []
+    monkeypatch.setitem(run.PUBLISHERS, "youtube", lambda v, m, **k: seen.append(k["account"]) or {"id": k["account"]})
+    monkeypatch.setattr("sys.stdin", type("Tty", (), {"isatty": lambda self: True})())
+    answers = iter(["9", "2,3"])                                # an invalid answer, then two accounts
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    monkeypatch.setattr("sys.argv", ["run.py", str(video), "--platforms", "youtube"])
+    assert run.main() == 0 and seen == ["ChannelB", "Other"]
+
+
+def test_a_single_account_needs_no_question(tmp_path, monkeypatch):
+    video = _plain_video(tmp_path)                              # nothing declared: only "default"
+    monkeypatch.setattr(run, "lock_path", lambda name: video.parent / name)
+    monkeypatch.setattr(notify, "after_run", lambda *a, **k: None)
+    seen = []
+    monkeypatch.setitem(run.PUBLISHERS, "youtube", lambda v, m, **k: seen.append(k["account"]) or {"id": "x"})
+    monkeypatch.setattr("sys.stdin", type("NoTty", (), {"isatty": lambda self: False})())
+    monkeypatch.setattr("sys.argv", ["run.py", str(video), "--platforms", "youtube"])
+    assert run.main() == 0 and seen == ["default"]
+    assert accounts.unchosen({}, ["youtube"]) == []
+    assert accounts.unchosen({"accounts": {"youtube": "A"}}, ["youtube"], None, env(VS_YOUTUBE_ACCOUNTS="A,B")) == []
+    assert accounts.unchosen({}, ["youtube"], None, env(VS_YOUTUBE_ACCOUNTS="A")) == ["youtube"]

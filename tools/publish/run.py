@@ -22,6 +22,7 @@ Once every platform has answered, a recap is sent by e-mail if VS_MAIL_TO is set
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 import accounts
@@ -69,9 +70,40 @@ def _published(video: Path, meta: dict, platform: str, account: str, override: d
     return None if named else published_entry(video, platform)
 
 
+def _missing_choice(video: Path, meta: dict, platforms: list[str], override: dict | None) -> list[str]:
+    """Platforms with several accounts where nothing names the one to use. A platform the video was
+    already published on (plain key, before accounts existed) is not asked again."""
+    return [p for p in accounts.unchosen(meta, platforms, override) if not published_entry(video, p)]
+
+
+def _ask_accounts(video: Path, platform: str) -> list[str]:
+    """Asks which account(s) of a platform to publish on (several answers: comma separated numbers)."""
+    names = accounts.configured(platform)
+    print()
+    print(f"{video.name}: several {platform} accounts, which one(s)?")
+    for number, name in enumerate(names, 1):
+        print(f"  {number}. {name}")
+    for _ in range(3):
+        try:
+            answer = input("Number(s), comma separated (empty: cancel): ").strip()
+        except EOFError:
+            answer = ""
+        if not answer:
+            break
+        picked = [x.strip() for x in answer.split(",") if x.strip()]
+        if all(x.isdigit() and 1 <= int(x) <= len(names) for x in picked) and picked:
+            return [names[int(x) - 1] for x in dict.fromkeys(picked)]
+        print("Not a valid choice.")
+    raise PublishError(f"No {platform} account chosen for {video.name}.")
+
+
 def _due(video: Path, platforms: list[str], override: dict | None = None) -> bool:
     try:
         meta = load_meta(video)
+        missing = _missing_choice(video, meta, platforms, override)
+        if missing:
+            raise PublishError(f"{', '.join(missing)}: several accounts, none chosen "
+                               '(publish.json "accounts" or --account)')
         return is_due(meta) and any(
             not _published(video, meta, p, acc, override) and gave_up(video, meta, p, acc) is None
             for p, acc in accounts.targets(meta, platforms, override))
@@ -125,6 +157,7 @@ def _run(ap, a) -> int:
             return 0  # nothing to do: stay silent (runs every 5 min)
 
     limited = a.due and not (a.test or a.dry_run or a.force)  # retries of the timer
+    interactive = sys.stdin.isatty() and not a.due  # a person is there to answer
     failures = 0
     for video in videos:
         print(f"\n=== {video.name} ===")
@@ -135,8 +168,15 @@ def _run(ap, a) -> int:
             failures += 1
             continue
         try:
-            slots = accounts.targets(meta, platforms, override)
-        except PublishError as e:  # unknown account: nothing is published for this video
+            chosen = dict(override)
+            for p in _missing_choice(video, meta, platforms, override):
+                if not interactive:
+                    raise PublishError(
+                        f"{video.name}: several {p} accounts ({', '.join(accounts.configured(p))}) and none "
+                        f'chosen: add "accounts": {{"{p}": "<name>"}} to publish.json, or --account {p}=<name>.')
+                chosen[p] = _ask_accounts(video, p)
+            slots = accounts.targets(meta, platforms, chosen)
+        except PublishError as e:  # unknown or missing account: nothing is published for this video
             log("run", f"ERROR: {e}")
             failures += 1
             continue
@@ -148,7 +188,7 @@ def _run(ap, a) -> int:
             if a.test and p == "instagram":
                 log(tag, "no private publishing available, skipped in --test mode.")
                 continue
-            prev = _published(video, meta, p, account, override)
+            prev = _published(video, meta, p, account, chosen)
             if prev and not a.force and not a.dry_run:
                 log(tag, f"already published ({prev.get('url') or 'manually'}), skipped.")
                 continue
