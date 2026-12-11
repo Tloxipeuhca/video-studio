@@ -81,7 +81,7 @@ def test_each_channel_has_its_own_videos(web):
                                                            if p["platform"] == "youtube"] == ["yl1"]
     assert [c["video_id"] for c in channelb["pending"]] == ["yl1"]  # its comments only
     assert [c["video_id"] for c in default["pending"]] == ["yt1"]
-    assert {p["platform"] for p in channelb["videos"][0]["platforms"]} == {"youtube", "tiktok"}
+    assert {p["platform"] for p in channelb["videos"][0]["platforms"]} == {"youtube"}  # TikTok: never sent, nothing planned: not shown
 
 
 def test_a_mixed_page_shows_each_video_where_it_goes(web):

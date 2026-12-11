@@ -223,6 +223,10 @@ def build_dashboard(state: dict, history: list[dict], local: list[dict], now: da
             for video in videos or [None]:
                 rows.append(platform_row(platform, entry, video, meta,
                                          platform in lv.get("gave_up", ())))
+        # a platform the video was never sent to, with nothing planned, is left out (unless nothing else is shown)
+        unsent = [r for r in rows if r["state"] == "none" and r["label"] == "Not published"]
+        if unsent and len(unsent) < len(rows):
+            rows = [r for r in rows if r not in unsent]
         youtube_id = next((r.get("id") for r in rows if r["platform"] == "youtube" and r.get("id")), None)
         dates = [r["published"] for r in rows if r.get("published")]
         text, _ = limit_hashtags(caption_for(meta, "tiktok"))
