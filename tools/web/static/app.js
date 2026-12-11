@@ -255,6 +255,11 @@ function mergeDashboards(parts) {
       }
     }
   }
+  // each channel answers alone: a platform the video was never sent to (nothing planned) is left out once another row shows
+  for (const v of merged.videos) {
+    const unsent = (r) => r.state === "none" && r.label === "Not published";
+    if (v.platforms.some((r) => !unsent(r))) v.platforms = v.platforms.filter((r) => !unsent(r));
+  }
   if (parts.length > 1) {
     // newest first by publication date, as the server does for one channel (the earliest publication of the video)
     for (const v of merged.videos) {
