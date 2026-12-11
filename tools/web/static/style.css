@@ -368,4 +368,5 @@ form.studio .actions { justify-content:flex-start }
 .fig.detailed .label::after { content:"i"; display:inline-block; margin-left:6px; width:14px; height:14px; line-height:12px; text-align:center; border:1px solid var(--line); border-radius:50%; font:italic 10px/12px Georgia,serif; color:var(--muted) }
 .fig.detailed:hover .label::after, .fig.detailed[aria-describedby] .label::after { border-color:var(--muted) }
 @media (min-width:1001px) and (max-width:1300px) { .tiles { grid-template-columns:repeat(3,minmax(0,1fr)) } } /* 5 across only when there is room */
-@media (max-width:1000px) { .tiles .tile.channel { grid-column:1 / -1 } }
+@media (max-width:1000px) { .tiles { grid-template-columns:repeat(2,minmax(0,1fr)) } .tiles .tile, .tiles .tile.views { grid-column:auto } .tiles > p { grid-column:1 / -1 } } /* 2 tiles per row on tablets and phones */
+@media (max-width:640px) { .tile.channel { padding:8px 9px } .fig .value { font-size:19px } .fig .label { font-size:12px } }

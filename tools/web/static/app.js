@@ -115,6 +115,7 @@ function syncUrl() {
   for (const p of PLATFORMS) url.searchParams.set(p, asked[p].join(",")); // an empty value: nothing of that platform
   window.history.replaceState(null, "", url); // the address can be shared; the page stays
   const names = [...new Set(channels().map((c) => c.account))];
+  fillChannelFilter();
   document.title = names.length ? `video-studio — ${names.join(" / ")}` : "video-studio";
   const label = $("chan-label");
   if (label) {
@@ -254,7 +255,14 @@ function mergeDashboards(parts) {
       }
     }
   }
-  if (parts.length > 1) merged.videos.sort((a, b) => String(b.folder).localeCompare(String(a.folder))); // newest first, as the server
+  if (parts.length > 1) {
+    // newest first by publication date, as the server does for one channel (the earliest publication of the video)
+    for (const v of merged.videos) {
+      const published = v.platforms.map((r) => r.published).filter(Boolean).sort();
+      if (published.length) v.date = published[0];
+    }
+    merged.videos.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  }
   return merged;
 }
 
@@ -717,10 +725,12 @@ const FILTERS = { "f-status": "all", "f-platform": "all", "f-sort": "date", "f-p
 
 function selection() {
   const status = $("f-status").value, platform = $("f-platform").value, sort = SORTS[$("f-sort").value];
+  const channel = $("f-channel").value; // "all", or "<platform>:<account>" among the channels ticked
   const words = $("f-text").value.toLowerCase().split(/\s+/).filter(Boolean);
   const list = [];
   for (const video of data.videos) {
-    const rows = video.platforms.filter((p) => platform === "all" || p.platform === platform);
+    const rows = video.platforms.filter((p) => (platform === "all" || p.platform === platform)
+      && (channel === "all" || `${p.platform}:${p.account}` === channel));
     const haystack = [video.title, video.folder, video.tiktok_caption].join(" ").toLowerCase();
     if (!rows.length || !words.every((w) => haystack.includes(w))) continue;
     if (status !== "all" && !rows.some((r) => STATUS[status].includes(r.state))) continue;
@@ -746,7 +756,17 @@ function renderList() {
   queueMicrotask(() => { if (tip && !tip.anchor.isConnected) hideTip(); });
   const active = Object.entries(FILTERS)
     .filter(([id, fallback]) => (id === "f-pending" ? $(id).checked : $(id).value) !== fallback).length;
-  $("f-toggle").textContent = active ? `Filters (${active})` : "Filters";
+  const shown = active + ($("f-channel").value !== "all" ? 1 : 0);
+  $("f-toggle").textContent = shown ? `Filters (${shown})` : "Filters";
+}
+
+// the "Channel" filter offers the channels ticked in the list (hidden when there is only one)
+function fillChannelFilter() {
+  const select = $("f-channel"), before = select.value;
+  const options = channels().map((c) => el("option", { value: `${c.platform}:${c.account}` }, `${NAMES[c.platform]} · ${c.account}`));
+  select.replaceChildren(el("option", { value: "all" }, "All"), ...options);
+  select.value = options.some((o) => o.value === before) ? before : "all";
+  $("f-channel-label").hidden = options.length < 2;
 }
 
 // the choice is a convenience of this browser: the page works without it
@@ -1257,12 +1277,13 @@ let saved = null;
 try { saved = JSON.parse(localStorage.getItem("vs-filters")); } catch { /* no storage */ }
 applyFilters(saved);
 for (const id of Object.keys(FILTERS)) $(id).addEventListener("change", () => { saveFilters(); renderList(); });
+$("f-channel").addEventListener("change", renderList);
 $("f-text").addEventListener("input", renderList);
 $("f-toggle").addEventListener("click", () => {
   const open = $("f-panel").classList.toggle("open");
   $("f-toggle").setAttribute("aria-expanded", String(open));
 });
-$("f-reset").addEventListener("click", () => { $("f-text").value = ""; applyFilters(null); saveFilters(); renderList(); });
+$("f-reset").addEventListener("click", () => { $("f-text").value = ""; $("f-channel").value = "all"; applyFilters(null); saveFilters(); renderList(); });
 
 // live: comments every minute while their dialog is open, counters every 5 minutes
 setInterval(() => {
