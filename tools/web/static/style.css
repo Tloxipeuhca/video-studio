@@ -374,3 +374,8 @@ form.studio .actions { justify-content:flex-start }
 .quizline { display: flex; justify-content: space-between; align-items: center; gap: .6rem; margin: .25rem 0; }
 .quizright { color: #2e9e4f; font-weight: 700; }
 .quizwrong { opacity: .5; }
+
+.extras { display: flex; align-items: center; gap: .5rem; margin-top: .3rem; flex-wrap: wrap; }
+.extras .quizcount { font-size: 12px; padding: 1px 9px; border-radius: 99px; }
+.extras .flags { display: flex; gap: 4px; padding: 2px 4px; border: 0; background: none; }
+.flag { width: 20px; height: 15px; border-radius: 2px; vertical-align: middle; }

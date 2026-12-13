@@ -671,3 +671,13 @@ def test_quiz_of_a_project(tmp_path):
     assert quiz["comment"] == "À toi !"
     assert quiz["questions"] == [{"at": "1:15", "question": "Combien ?", "answers": [
         {"text": "45°", "right": False}, {"text": "60°", "right": True}, {"text": "90°", "right": False}]}]
+
+
+def test_subtitle_tracks_of_a_project(tmp_path):
+    from studio import subtitle_tracks
+    (tmp_path / "output").mkdir()
+    for name in ("a.srt", "a.de.srt", "a.en.srt", "a.old-version.srt", "b.fr.srt"):
+        (tmp_path / "output" / name).write_text("1", encoding="utf-8")
+    meta = {"video": "output/a.mp4", "language": "fr"}
+    assert [code for code, _ in subtitle_tracks(tmp_path, meta)] == ["fr", "de", "en"]
+    assert subtitle_tracks(tmp_path, {"video": "../a.mp4"}) == [] and subtitle_tracks(tmp_path, {}) == []

@@ -6,6 +6,7 @@ live from the YouTube Data API. Everything that changes something goes through t
 from __future__ import annotations
 
 import hashlib
+import glob
 import json
 import contextlib
 import os
@@ -195,6 +196,24 @@ def read_quiz(path: Path) -> dict | None:
         elif titles >= 2:
             comment.append(line)
     return {"questions": questions, "comment": "\n".join(comment).strip()} if questions else None
+
+
+def subtitle_tracks(folder: Path, meta: dict) -> list[tuple[str, Path]]:
+    """[(language, file)] beside the video: <video>.srt in the language of publish.json, first, then
+    <video>.<language>.srt."""
+    name = meta.get("video")
+    if not name:
+        return []
+    video = folder / name
+    if not video.resolve().is_relative_to(folder.resolve()):
+        return []
+    main = video.with_suffix(".srt")
+    found = [(str(meta.get("language") or "fr"), main)] if main.is_file() else []
+    for path in sorted(video.parent.glob(f"{glob.escape(video.stem)}.*.srt")):
+        code = path.name[len(video.stem) + 1:-len(".srt")]
+        if re.fullmatch(r"[a-z]{2,3}(-[A-Za-z]{2,4})?", code):
+            found.append((code, path))
+    return found
 
 
 def build_dashboard(state: dict, history: list[dict], local: list[dict], now: datetime) -> dict:
@@ -537,6 +556,10 @@ class Studio:
             item["files"] = {kind: bool(folder and media_file(collect.ROOT / "videos" / folder,
                                                              metas[folder], kind))
                              for kind in MEDIA_TYPES}
+            if folder:
+                path = collect.ROOT / "videos" / folder
+                item["subtitles"] = [code for code, _ in subtitle_tracks(path, metas[folder])]
+                item["quiz"] = len((read_quiz(path / "quiz.md") or {}).get("questions", []))
         return data
 
     def media(self, folder: str, kind: str) -> tuple[Path, str]:
@@ -860,7 +883,9 @@ class Studio:
         return {"platforms": platform_texts(meta, published),
                 "json": path.read_text(encoding="utf-8-sig"), "version": file_version(path),
                 "published_json": published, "folder": folder,
-                "quiz": read_quiz(path.with_name("quiz.md")), "title": meta.get("title", ""), "description": meta.get("description", ""),
+                "quiz": read_quiz(path.with_name("quiz.md")),
+                "subtitles": [{"lang": code, "file": file.name, "text": file.read_text(encoding="utf-8-sig")}
+                              for code, file in subtitle_tracks(path.parent, meta)], "title": meta.get("title", ""), "description": meta.get("description", ""),
                 "caption": meta.get("caption", ""), "hashtags": meta.get("hashtags", []),
                 "schedule": meta.get("schedule", ""),
                 "youtube_privacy": (meta.get("youtube") or {}).get("privacy", "public"),

@@ -574,9 +574,32 @@ function sources(video) {
   return list;
 }
 
+// the flag shown for a subtitle language, and its name
+const LANGUAGES = { fr: ["fr", "French"], en: ["us", "English"], de: ["de", "German"], es: ["es", "Spanish"],
+  zh: ["cn", "Chinese"], hi: ["in", "Hindi"] };
+
+function flag(code) {
+  const [image, name] = LANGUAGES[code.split("-")[0]] || [null, code];
+  return image
+    ? el("img", { class: "flag", src: `/flags/${image}.svg`, alt: name, title: `${name} subtitles` })
+    : el("span", { class: "muted" }, code);
+}
+
+// quiz and subtitles of a project, on its card
+function extras(video) {
+  if (!video.quiz && !video.subtitles?.length) return null;
+  return el("div", { class: "extras" },
+    video.quiz ? el("button", { type: "button", class: "quizcount", onclick: (e) => guard(e.currentTarget, () => showInfo(video.folder, "quiz")) },
+      `Quiz · ${video.quiz}`) : null,
+    video.subtitles?.length ? el("button", { type: "button", class: "flags", "aria-label": "Subtitles",
+      onclick: (e) => guard(e.currentTarget, () => showInfo(video.folder, "subtitles")) }, video.subtitles.map(flag)) : null);
+}
+
 function thumbnail(video) {
+  // YouTube has no public picture of a private or scheduled video: the one kept on the server then
+  const seen = video.platforms.some((p) => p.platform === "youtube" && EMBEDS.youtube.states.includes(p.state));
   let src = null;
-  if (video.youtube_id) src = `https://i.ytimg.com/vi/${encodeURIComponent(video.youtube_id)}/mqdefault.jpg`;
+  if (video.youtube_id && (seen || !video.files?.thumbnail)) src = `https://i.ytimg.com/vi/${encodeURIComponent(video.youtube_id)}/mqdefault.jpg`;
   else if (video.files?.thumbnail) src = mediaUrl(video.folder, "thumbnail");
   if (!src && !sources(video).length) return null;
   const wide = video.platforms.map((p) => p.ratio).find(Boolean) >= 1;
@@ -596,7 +619,8 @@ function videoCard({ video, rows, note }) {
       el("div", { class: "grow" },
         el("h3", {}, el("button", { type: "button", class: "title", onclick: () => showPlayer(video) }, video.title)),
         el("div", { class: "muted" }, when(video.date),
-          el("span", { class: "wide" }, ` · ${video.folder || "no project folder"}`), note ? ` · ${note}` : null)),
+          el("span", { class: "wide" }, ` · ${video.folder || "no project folder"}`), note ? ` · ${note}` : null),
+        extras(video)),
       tools),
     rows.map((p) => platformRow(video, p)));
 }
@@ -1181,7 +1205,26 @@ function quizInfo(quiz) {
   ].filter(Boolean);
 }
 
-async function showInfo(folder) {
+// each subtitle file: read, copy, download
+function subtitleInfo(tracks) {
+  const box = el("div", {});
+  const buttons = tracks.map((track) => el("button", { type: "button", class: "tab", onclick: () => show(track) },
+    flag(track.lang), ` ${track.lang}`));
+  const show = (track) => {
+    buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(tracks[i] === track)));
+    buttons.forEach((b, i) => b.classList.toggle("active", tracks[i] === track));
+    const area = el("textarea", { rows: 16, class: "code", readonly: true, "aria-label": track.file });
+    area.value = track.text;
+    box.replaceChildren(el("div", { class: "infohead" }, el("strong", {}, track.file),
+      el("span", { class: "actions" },
+        el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => copy(track.text, track.file)) }, "Copy"),
+        el("button", { type: "button", onclick: () => download(track.file, track.text) }, "Download"))), area);
+  };
+  show(tracks[0]);
+  return [el("div", { class: "playerbar" }, buttons), box];
+}
+
+async function showInfo(folder, first) {
   const p = await api(`/api/projects/${encodeURIComponent(folder)}`);
   openComments = null;
   const panel = el("div", { role: "tabpanel" });
@@ -1191,16 +1234,22 @@ async function showInfo(folder) {
       el("strong", {}, NAMES[platform.platform]), el("small", { class: state }, label));
   });
   const quizTab = p.quiz
-    ? el("button", { type: "button", role: "tab", onclick: () => select(null) },
+    ? el("button", { type: "button", role: "tab", onclick: () => select("quiz") },
       el("strong", {}, "Quiz"), el("small", {}, `${p.quiz.questions.length} questions`))
     : null;
   if (quizTab) tabs.push(quizTab);
-  const select = (platform) => {   // null: the quiz tab
-    tabs.forEach((tab, i) => tab.setAttribute("aria-selected",
-      String(platform ? p.platforms[i] === platform : tab === quizTab)));
-    panel.replaceChildren(...(platform ? platformInfo(platform, p.platforms[0]) : quizInfo(p.quiz)));
+  const subTab = p.subtitles?.length
+    ? el("button", { type: "button", role: "tab", onclick: () => select("subtitles") },
+      el("strong", {}, "Subtitles"), el("small", {}, `${p.subtitles.length} languages`))
+    : null;
+  if (subTab) tabs.push(subTab);
+  const select = (chosen) => {   // a platform, "quiz" or "subtitles"
+    const on = chosen === "quiz" ? quizTab : chosen === "subtitles" ? subTab : tabs[p.platforms.indexOf(chosen)];
+    tabs.forEach((tab) => tab.setAttribute("aria-selected", String(tab === on)));
+    panel.replaceChildren(...(chosen === "quiz" ? quizInfo(p.quiz)
+      : chosen === "subtitles" ? subtitleInfo(p.subtitles) : platformInfo(chosen, p.platforms[0])));
   };
-  select(p.platforms[0]);
+  select(first === "quiz" && quizTab ? "quiz" : first === "subtitles" && subTab ? "subtitles" : p.platforms[0]);
   openDialog(`Video info — ${folder}`,
     el("div", { class: "infotabs", role: "tablist", "aria-label": "Platforms" }, tabs),
     panel,
