@@ -28,6 +28,8 @@ Re-authorization from the PC (the server has no display): `tools\deploy\auth_tun
 | `secrets_store.py` | Secrets: gopass (recommended) or `secrets/` files |
 | `selftest.py` | Self-test: tools, configuration, vault, secrets present, tokens (`--online`) |
 | `youtube.py` | YouTube Data API v3 (desktop-app OAuth) |
+| `captions.py` | Subtitle tracks of a video already on YouTube |
+| `schedule.py` | A private YouTube video goes public at a given time (from the PC: `tools\deploy\schedule_youtube.ps1`) |
 | `tiktok.py` | TikTok Content Posting API (direct or inbox) |
 | `instagram.py` | Instagram API — implemented, untested, opt-in with `--platforms` |
 
