@@ -28,6 +28,7 @@ Home network ─► local DNS ─────► Traefik ── private ranges �
 | Copy title, description, caption, hashtags, tags ("Video info", one tab per platform) | yes | yes (caption ready to paste) |
 | Copy the link of a video, to share it (click on the platform name) | yes | yes, without TikTok's tracking parameters |
 | Play a video (click on its picture or title) | YouTube player (public or unlisted), shown first | TikTok player (public) |
+| Quiz to type in YouTube Studio (`quiz.md` of the video, "Video info" → Quiz), each text with a copy button | yes | — |
 | View, copy, download or edit `publish.json`; view `published.json` | yes | yes |
 
 ## Several accounts

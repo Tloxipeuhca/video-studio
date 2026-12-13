@@ -1166,6 +1166,21 @@ function platformInfo(p, youtube) {
   return [box, toggle].filter(Boolean);
 }
 
+// the questions to type in YouTube Studio, each text with its own copy button
+function quizInfo(quiz) {
+  const line = (text, what, ...before) => el("div", { class: "quizline" },
+    el("span", {}, ...before, text),
+    el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => copy(text, what)) }, "Copy"));
+  return [
+    ...quiz.questions.map((q, i) => el("div", { class: "infofield" },
+      el("div", { class: "infohead" }, el("strong", {}, `Question ${i + 1} · ${q.at}`)),
+      el("div", { class: "infotext" }, line(q.question, `Question ${i + 1}`),
+        q.answers.map((a) => line(a.text, "Answer", el("span", { class: a.right ? "quizright" : "quizwrong" },
+          a.right ? "✓ " : "○ ")))))),
+    quiz.comment ? infoField("Comment to pin", quiz.comment, [["Copy", quiz.comment, "Comment"]]) : null,
+  ].filter(Boolean);
+}
+
 async function showInfo(folder) {
   const p = await api(`/api/projects/${encodeURIComponent(folder)}`);
   openComments = null;
@@ -1175,9 +1190,15 @@ async function showInfo(folder) {
     return el("button", { type: "button", role: "tab", class: platform.platform, onclick: () => select(platform) },
       el("strong", {}, NAMES[platform.platform]), el("small", { class: state }, label));
   });
-  const select = (platform) => {
-    p.platforms.forEach((other, i) => tabs[i].setAttribute("aria-selected", String(other === platform)));
-    panel.replaceChildren(...platformInfo(platform, p.platforms[0]));
+  const quizTab = p.quiz
+    ? el("button", { type: "button", role: "tab", onclick: () => select(null) },
+      el("strong", {}, "Quiz"), el("small", {}, `${p.quiz.questions.length} questions`))
+    : null;
+  if (quizTab) tabs.push(quizTab);
+  const select = (platform) => {   // null: the quiz tab
+    tabs.forEach((tab, i) => tab.setAttribute("aria-selected",
+      String(platform ? p.platforms[i] === platform : tab === quizTab)));
+    panel.replaceChildren(...(platform ? platformInfo(platform, p.platforms[0]) : quizInfo(p.quiz)));
   };
   select(p.platforms[0]);
   openDialog(`Video info — ${folder}`,

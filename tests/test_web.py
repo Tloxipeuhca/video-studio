@@ -658,3 +658,16 @@ def test_failed_call_keeps_the_subscribers(project, monkeypatch):
     assert result["errors"] == ["YouTube: HTTP 500: Internal error encountered."]
     assert result["accounts"]["youtube"] == {"followers": 2, "stale": True}
     assert [line["platform"] for line in collect.load_history()] == ["tiktok"]
+
+
+def test_quiz_of_a_project(tmp_path):
+    from studio import read_quiz
+    path = tmp_path / "quiz.md"
+    assert read_quiz(path) is None
+    path.write_text("# Quiz\n\n| Placer à | Question | Réponses |\n|---|---|---|\n"
+                    "| 1:15 | Combien ? | 45° · **60°** · 90° |\n\n# Commentaire à épingler\n\nÀ toi !\n",
+                    encoding="utf-8")
+    quiz = read_quiz(path)
+    assert quiz["comment"] == "À toi !"
+    assert quiz["questions"] == [{"at": "1:15", "question": "Combien ?", "answers": [
+        {"text": "45°", "right": False}, {"text": "60°", "right": True}, {"text": "90°", "right": False}]}]

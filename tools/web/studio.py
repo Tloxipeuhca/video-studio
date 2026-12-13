@@ -175,6 +175,28 @@ def platform_texts(meta: dict, published: dict) -> list[dict]:
 
 
 # -------------------------------------------------------------------- dashboard
+def read_quiz(path: Path) -> dict | None:
+    """quiz.md of a video: the questions to type in YouTube Studio and the comment to pin.
+
+    A table "| time | question | answer · **right answer** · answer |", then a second "# " title
+    followed by the comment. None without the file or without a question.
+    """
+    if not path.is_file():
+        return None
+    questions, comment, titles = [], [], 0
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        row = re.match(r"\|\s*(\d+(?::\d\d){1,2})\s*\|([^|]+)\|(.+)\|\s*$", line)
+        if row:
+            answers = [a.strip() for a in row[3].split(" · ") if a.strip()]
+            questions.append({"at": row[1], "question": row[2].strip(), "answers": [
+                {"text": a.strip("*"), "right": a.startswith("**") and a.endswith("**")} for a in answers]})
+        elif line.startswith("# "):
+            titles += 1
+        elif titles >= 2:
+            comment.append(line)
+    return {"questions": questions, "comment": "\n".join(comment).strip()} if questions else None
+
+
 def build_dashboard(state: dict, history: list[dict], local: list[dict], now: datetime) -> dict:
     """One item per video project (plus the platform videos matched to no project)."""
     failed = set(state.get("failed", []))
@@ -837,7 +859,8 @@ class Studio:
         path, meta, published = self._project(folder)
         return {"platforms": platform_texts(meta, published),
                 "json": path.read_text(encoding="utf-8-sig"), "version": file_version(path),
-                "published_json": published, "folder": folder, "title": meta.get("title", ""), "description": meta.get("description", ""),
+                "published_json": published, "folder": folder,
+                "quiz": read_quiz(path.with_name("quiz.md")), "title": meta.get("title", ""), "description": meta.get("description", ""),
                 "caption": meta.get("caption", ""), "hashtags": meta.get("hashtags", []),
                 "schedule": meta.get("schedule", ""),
                 "youtube_privacy": (meta.get("youtube") or {}).get("privacy", "public"),

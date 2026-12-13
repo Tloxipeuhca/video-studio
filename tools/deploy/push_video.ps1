@@ -80,6 +80,7 @@ foreach ($platform in @("youtube", "tiktok") + $(if ($json.instagram) { @("insta
 
 Write-Host "=== Sending $rel to $Target ===" -ForegroundColor Cyan
 $paths = @("$rel/publish.json", "$rel/output")
+if (Test-Path (Join-Path $full "quiz.md")) { $paths += "$rel/quiz.md" }     # read by the web page
 # published.json: sent only if the server has none yet (after that, the server is the reference)
 if (Test-Path (Join-Path $full "published.json")) {
     $remote = ssh $Target "test -f '$RemoteDir/$rel/published.json' && echo PRESENT || echo ABSENT"
