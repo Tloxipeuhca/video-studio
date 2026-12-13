@@ -1207,7 +1207,7 @@ function quizInfo(quiz) {
 
 // each subtitle file: read, copy, download
 function subtitleInfo(tracks) {
-  const box = el("div", {});
+  const box = el("div", { class: "subtitles" });
   const buttons = tracks.map((track) => el("button", { type: "button", class: "tab", onclick: () => show(track) },
     flag(track.lang), ` ${track.lang}`));
   const show = (track) => {

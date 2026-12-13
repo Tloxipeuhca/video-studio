@@ -379,3 +379,4 @@ form.studio .actions { justify-content:flex-start }
 .extras .quizcount { font-size: 12px; padding: 1px 9px; border-radius: 99px; }
 .extras .flags { display: flex; gap: 4px; padding: 2px 4px; border: 0; background: none; }
 .flag { width: 20px; height: 15px; border-radius: 2px; vertical-align: middle; }
+#dbody .subtitles textarea { display:block; width:100%; box-sizing:border-box; height:45vh; margin-top:8px; white-space:pre-wrap; }
