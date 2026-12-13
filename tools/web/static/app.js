@@ -67,6 +67,8 @@ let generation = 0; // changes with the selection: an answer for an older one is
 const owner = new Map(); // "platform:id" -> account the video was read on
 
 const channels = () => PLATFORMS.flatMap((p) => (selected[p] || []).map((account) => ({ platform: p, account })));
+// errors that only a new authorization of the channel fixes
+const TOKEN_ERROR = /authorization needed|invalid_grant|no tiktok token|refresh token expired|access_token_invalid|no longer gives its channel/i;
 const manyOf = (platform) => (selected[platform] || []).length > 1; // then the rows and tiles name the channel
 const scopeFor = (platform, id) => (owner.has(`${platform}:${id}`) ? { [platform]: owner.get(`${platform}:${id}`) } : undefined);
 
@@ -230,11 +232,12 @@ async function load(refresh) {
 }
 
 function mergeDashboards(parts) {
-  const merged = { collected_at: null, errors: [], totals: [], accounts: [], pending: [], comments_total: 0, videos: [] };
+  const merged = { collected_at: null, errors: [], totals: [], accounts: [], pending: [], comments_total: 0, videos: [], broken: new Set() };
   const byFolder = new Map();
   for (const { c, d } of parts) {
     const label = manyOf(c.platform) ? `${NAMES[c.platform]} ${c.account}` : null;
     if (d.collected_at && (!merged.collected_at || d.collected_at < merged.collected_at)) merged.collected_at = d.collected_at;
+    if (d.errors.some((e) => TOKEN_ERROR.test(e))) merged.broken.add(`${c.platform}:${c.account}`);
     merged.errors.push(...d.errors.map((e) => (label ? `${label}: ${e}` : e)));
     if (d.totals[c.platform]) merged.totals.push({ ...c, t: d.totals[c.platform] });
     if (d.accounts[c.platform]) merged.accounts.push({ ...c, a: d.accounts[c.platform] });
@@ -839,8 +842,11 @@ function render() {
         youtube ? `${short(a.videos)} public video(s)` : `following ${short(a.following)} · ${short(a.likes)} likes`, a.delta24,
         [`${platform} ${account}`, youtube ? () => subscriberDetails(account) : () => followerDetails(a)]));
     }
-    tiles.push(el("div", { class: "tile channel" },
-      el("div", { class: `chantitle plat ${platform}`, title: `${NAMES[platform]} · ${account}` }, manyOf(platform) ? `${NAMES[platform]} · ${account}` : NAMES[platform]),
+    const broken = data.broken.has(`${platform}:${account}`);
+    const state = broken ? "authorization to renew" : "authorization OK";
+    // the colour of the title tells the platform, its tooltip names it
+    tiles.push(el("div", { class: `tile channel ${broken ? "broken" : "healthy"}` },
+      el("div", { class: `chantitle plat ${platform}`, title: `${NAMES[platform]} · ${account} · ${state}` }, manyOf(platform) ? account : NAMES[platform]),
       el("div", { class: "figures" }, figures)));
   }
   if (!channels().length) tiles.push(el("p", { class: "muted" }, "No channel ticked: open the Channels list."));

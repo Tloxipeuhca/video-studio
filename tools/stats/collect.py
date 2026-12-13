@@ -576,7 +576,8 @@ def collect_recent(svc=None, account: str | None = None) -> int:
         v["folder"] = match_youtube(v, local)
     videos = [by_id.pop(v["id"], v) if v["platform"] == "youtube" else v for v in previous["videos"]]
     videos += list(by_id.values())  # published since the last full collection
-    state = previous | {"collected_at": ts.isoformat(), "videos": videos}
+    errors = [e for e in previous.get("errors", []) if "authorization needed" not in str(e)]
+    state = previous | {"collected_at": ts.isoformat(), "videos": videos, "errors": errors}
     append_history(fresh, ts.isoformat(), None, scope)
     write_state(state, scope, ("youtube",))
     log(P, f"Recent {scope['youtube']}: {len(fresh)} YouTube video(s) sampled.")

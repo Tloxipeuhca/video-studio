@@ -357,6 +357,11 @@ form.studio .actions { justify-content:flex-start }
 .chanline { display:flex; gap:10px; align-items:baseline; padding:3px 0 }
 .chanline .plat { min-width:72px; font-weight:600; background:none; border:0; padding:0; cursor:default }
 .tile.channel { padding:11px 14px }
+/* state of the channel's authorization: a title bar over a paler body, mixed with the card for both themes */
+.tile.channel.healthy { --state:#22c55e; --bar:26%; --body:8% }
+.tile.channel.broken { --state:#f97316; --bar:38%; --body:13% }
+.tile.channel { background:color-mix(in srgb, var(--state) var(--body), var(--card)); border-color:color-mix(in srgb, var(--state) 45%, var(--line)) }
+.tile.channel > .chantitle { margin:-11px -14px 4px; padding:8px 14px; border-radius:9px 9px 0 0; background:color-mix(in srgb, var(--state) var(--bar), var(--card)) }
 .chantitle { font-size:13px; font-weight:650; margin-bottom:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .figures { display:grid; gap:0 }
 .fig { min-width:0; padding:7px 0; display:grid; grid-template-columns:1fr auto; column-gap:10px; align-items:baseline }
@@ -369,7 +374,7 @@ form.studio .actions { justify-content:flex-start }
 .fig.detailed:hover .label::after, .fig.detailed[aria-describedby] .label::after { border-color:var(--muted) }
 @media (min-width:1001px) and (max-width:1300px) { .tiles { grid-template-columns:repeat(3,minmax(0,1fr)) } } /* 5 across only when there is room */
 @media (max-width:1000px) { .tiles { grid-template-columns:repeat(2,minmax(0,1fr)) } .tiles .tile, .tiles .tile.views { grid-column:auto } .tiles > p { grid-column:1 / -1 } } /* 2 tiles per row on tablets and phones */
-@media (max-width:640px) { .tile.channel { padding:8px 9px } .fig .value { font-size:19px } .fig .label { font-size:12px } }
+@media (max-width:640px) { .tile.channel { padding:8px 9px } .tile.channel > .chantitle { margin:-8px -9px 3px; padding:6px 9px } .fig .value { font-size:19px } .fig .label { font-size:12px } }
 
 .quizline { display: flex; justify-content: space-between; align-items: center; gap: .6rem; margin: .25rem 0; }
 .quizright { color: #2e9e4f; font-weight: 700; }
