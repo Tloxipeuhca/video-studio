@@ -232,7 +232,7 @@ async function load(refresh) {
 }
 
 function mergeDashboards(parts) {
-  const merged = { collected_at: null, errors: [], totals: [], accounts: [], pending: [], comments_total: 0, videos: [], broken: new Set() };
+  const merged = { collected_at: null, errors: [], totals: [], accounts: [], pending: [], comments: new Map(), videos: [], broken: new Set() };
   const byFolder = new Map();
   for (const { c, d } of parts) {
     const label = manyOf(c.platform) ? `${NAMES[c.platform]} ${c.account}` : null;
@@ -242,7 +242,7 @@ function mergeDashboards(parts) {
     if (d.totals[c.platform]) merged.totals.push({ ...c, t: d.totals[c.platform] });
     if (d.accounts[c.platform]) merged.accounts.push({ ...c, a: d.accounts[c.platform] });
     merged.pending.push(...d.pending.map((x) => ({ ...x, account: c.account })));
-    merged.comments_total += d.comments_total || 0;
+    if (c.platform === "youtube") merged.comments.set(c.account, { todo: d.pending.length, total: d.comments_total || 0 });
     for (const item of d.videos) {
       const rows = item.platforms.filter((r) => r.platform === c.platform).map((r) => ({ ...r, account: c.account }));
       if (!rows.length) continue;
@@ -306,11 +306,6 @@ function sparkline(values) {
   return svg;
 }
 
-function tile(label, value, ...sub) {
-  return el("div", { class: "tile" }, el("div", { class: "label" }, label),
-    el("div", { class: "value" }, value), el("div", { class: "muted" }, ...sub));
-}
-
 // one figure of a channel tile; details: [key, build] for the tooltip of this figure only
 function figure(label, count, base, change, details) {
   const node = el("div", { class: "fig" },
@@ -319,12 +314,6 @@ function figure(label, count, base, change, details) {
     el("div", { class: "muted" }, base),
     change ? el("div", { class: "muted change" }, delta(change, short), " in 24 h") : null);
   return details ? detailed(node, details[0], details[1]) : node;
-}
-
-// counter of the top of the page: on phones the small ones only keep their 24-hour change
-function counter(label, value, base, change) {
-  return tile(label, value, el("span", { class: "base" }, base),
-    change ? el("span", { class: "change" }, el("span", { class: "base" }, " · "), delta(change), " in\u00a024\u00a0h") : null);
 }
 
 // -------------------------------------------------------- details of the tiles
@@ -842,6 +831,8 @@ function render() {
         youtube ? `${short(a.videos)} public video(s)` : `following ${short(a.following)} · ${short(a.likes)} likes`, a.delta24,
         [`${platform} ${account}`, youtube ? () => subscriberDetails(account) : () => followerDetails(a)]));
     }
+    const comments = youtube ? data.comments.get(account) : null;
+    if (comments) figures.push(figure("Comments to answer", comments.todo, `out of ${num(comments.total)} collected`));
     const broken = data.broken.has(`${platform}:${account}`);
     const state = broken ? "authorization to renew" : "authorization OK";
     // the colour of the title tells the platform, its tooltip names it
@@ -850,7 +841,6 @@ function render() {
       el("div", { class: "figures" }, figures)));
   }
   if (!channels().length) tiles.push(el("p", { class: "muted" }, "No channel ticked: open the Channels list."));
-  else if ((selected.youtube || []).length) tiles.push(counter("Comments to answer", num(data.pending.length), `YouTube · out of ${num(data.comments_total)} collected`));
   if (tip && !tiles.some((t) => t.classList.contains("detailed"))) hideTip();
   $("tiles").replaceChildren(...tiles);
   renderList();
