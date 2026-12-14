@@ -11,6 +11,7 @@
   <h1>video-studio</h1>
   <span id="updated" class="muted">Loading…</span>
   <span id="accounts" class="accounts"></span>
+  <span id="lang" class="lang" role="group" aria-label="Langue / Language"><button type="button" data-lang="fr">FR</button><button type="button" data-lang="en">EN</button></span>
   <button id="refresh" type="button">Refresh</button>
 </header>
 <main>
@@ -21,7 +22,10 @@
     <button type="button" id="tab-videos" class="tab active">Videos</button>
     <button type="button" id="tab-pending" class="tab">To answer <span id="pending-count" class="count">0</span></button>
     <button type="button" id="tab-next" class="tab">Next video</button>
+    <button type="button" id="tab-planning" class="tab">Planning</button>
+    <button type="button" id="tab-related" class="tab">Related videos <span id="related-count" class="count">0</span></button>
   </nav>
+  <section id="related" hidden></section>
   <section id="videos">
     <div id="filters" class="filters">
       <input type="search" id="f-text" placeholder="Search title, folder, hashtag" aria-label="Search videos">
@@ -41,6 +45,13 @@
           <option value="all">All</option>
           <option value="youtube">YouTube</option>
           <option value="tiktok">TikTok</option>
+        </select>
+      </label>
+      <label>Format
+        <select id="f-format">
+          <option value="all">All</option>
+          <option value="short">Shorts</option>
+          <option value="long">Long videos</option>
         </select>
       </label>
       <label id="f-channel-label" hidden>Channel
@@ -67,6 +78,45 @@
   </section>
   <section id="pending" hidden></section>
   <section id="next" hidden></section>
+  <section id="planning" hidden>
+    <div class="pl-bar">
+      <span id="pl-views" class="pl-seg"><button type="button" data-view="tl">Timeline</button><button type="button" data-view="board">Board by state</button><button type="button" data-view="week">Board by day</button></span>
+      <input type="search" id="pl-text" placeholder="Search title or folder" aria-label="Search publications">
+      <select id="pl-state" aria-label="State"><option value="">All states</option></select>
+      <span class="pl-grow"></span>
+      <button type="button" id="pl-spread" class="primary">Spread over days…</button>
+      <button type="button" id="pl-rhythm">Rhythm…</button>
+      <button type="button" id="pl-ics">Calendar file</button>
+    </div>
+    <div id="pl-stock" class="pl-stock"></div>
+    <details id="pl-alerts" class="note" hidden><summary></summary><div></div></details>
+    <div id="pl-pending" class="pl-pending" hidden>
+      <div id="pl-pending-list" class="pl-grow"></div>
+      <button type="button" id="pl-apply" class="primary">Apply</button>
+      <button type="button" id="pl-cancel">Cancel</button>
+    </div>
+    <div id="pl-tlbar" class="pl-bar">
+      <button type="button" id="pl-zoom-out" aria-label="Zoom out">−</button>
+      <button type="button" id="pl-zoom-in" aria-label="Zoom in">+</button>
+      <span id="pl-spans" class="pl-seg"></span>
+      <button type="button" id="pl-prev" aria-label="Earlier">◀</button>
+      <button type="button" id="pl-today">Today</button>
+      <button type="button" id="pl-next" aria-label="Later">▶</button>
+      <span class="pl-grow"></span>
+      <button type="button" id="pl-unfold">Unfold all</button>
+      <button type="button" id="pl-fold">Fold all</button>
+      <button type="button" id="pl-published">Show published</button>
+      <button type="button" id="pl-slots">Free slots</button>
+    </div>
+    <div id="pl-main" class="pl-main">
+      <aside id="pl-tray" class="pl-panel pl-tray">
+        <h3>Not scheduled <span id="pl-tray-count" class="muted"></span></h3>
+        <div id="pl-tray-list"></div>
+        <p class="muted">Drag onto a time or a day. Drag back here to remove the time. Ctrl+click selects several.</p>
+      </aside>
+      <div id="pl-stage" class="pl-panel"></div>
+    </div>
+  </section>
   <footer id="version" class="muted"></footer>
 </main>
 <dialog id="dialog">
@@ -76,8 +126,14 @@
   </div>
   <div id="dbody"></div>
 </dialog>
+<aside id="pl-sheet" class="pl-sheet" aria-label="Edit the publication" hidden></aside>
+<div id="pl-menu" class="pl-menu" hidden></div>
+<div id="pl-ghost" class="pl-ghost" hidden></div>
 <div id="toast" role="status" hidden></div>
+<script src="/i18n.js"></script>
 <script src="/performance.js"></script>
+<script src="/planner.js"></script>
+<script src="/related.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

@@ -29,8 +29,44 @@ Home network ─► local DNS ─────► Traefik ── private ranges �
 | Copy the link of a video, to share it (click on the platform name) | yes | yes, without TikTok's tracking parameters |
 | Play a video (click on its picture or title) | YouTube player (public or unlisted), shown first | TikTok player (public) |
 | Subtitle files of the video ("Video info" → Subtitles: read, copy, download); number of quiz questions and one flag per subtitle language on the card | yes | — |
-| Quiz to type in YouTube Studio (`quiz.md` of the video, "Video info" → Quiz), each text with a copy button | yes | — |
+| Quiz to type in YouTube Studio (`quiz.md` of the video, "Video info" → Quiz), each text and the time of each question with a copy button | yes | — |
+| **Related videos** tab: the Shorts whose text links to a lesson, each with a link to the Short in YouTube Studio and the lesson title to copy, to set "Related video" by hand (the API cannot); "Done" is kept in the browser | yes | — |
 | View, copy, download or edit `publish.json`; view `published.json` | yes | yes |
+| Plan the publications (**Planning** tab): move, schedule, edit, one or several at once | yes | only videos not sent yet |
+
+## Planning tab
+
+Every publication of the channels ticked, on a timeline (rows by channel or by video), on a board by
+state, or on a board by day. `…/#planning` opens it directly. The timeline is a tree: a channel, then
+(unfolded) one line per video carrying it and the Shorts whose text links to it. A video online (✓, faded) is drawn
+differently from one scheduled on YouTube (◷, solid). The **FR / EN** switch at the top changes the
+language of the whole page (kept in the browser; the browser's language the first time).
+
+| Action | How |
+|---|---|
+| Change a time | drag the block; on spans longer than 2 days the time of day is kept |
+| Remove a time | drag back to **Not scheduled** |
+| Edit the texts, visibility, time | click: the sheet on the right |
+| Several at once | Ctrl+click: replace a text, add a line or a hashtag, change the visibility, shift by days. A drag moves the selection |
+| Schedule a batch | **Spread over days…**: one every N days on each channel |
+| Free slots | **Rhythm…**: the days and time of each channel, kept in the browser |
+| Put it in a calendar | **Calendar file**: downloads an `.ics` of what is coming (not a live subscription) |
+
+**Nothing is written before Apply.** What Apply changes depends on where the video is:
+
+| Video | Source of truth | Apply writes to |
+|---|---|---|
+| Not sent yet | `publish.json` on the server | that file (`schedule` = when the server uploads it) |
+| On YouTube, scheduled or online | YouTube | YouTube: title, description, tags, visibility, release time. `publish.json` is not updated |
+| Sent to TikTok (draft or published) | TikTok | nothing: only the TikTok app can |
+
+- A published video keeps its time. Choosing Public or Unlisted on a scheduled one shows it right away.
+- If YouTube no longer has the value the page was showing (changed in YouTube Studio), the page asks
+  before replacing it.
+- A video just sent and not read back yet cannot be edited: press **Refresh**.
+- **To handle** lists: publications in error, a video that goes out before the one its text links to,
+  two videos of a channel less than 4 hours apart, TikTok drafts to finish on the phone.
+- A touch screen does not drag: tap, then type the time in the sheet.
 
 ## Several accounts
 
@@ -116,6 +152,8 @@ Formats a browser cannot decode (some `.mov` or `.mkv`) do not play.
 | Search | words of the title, folder or hashtags |
 | Status | All, Upcoming (planned, scheduled, not published), TikTok draft to post, Public, Private or unlisted |
 | Platform | All, YouTube, TikTok: only those lines are shown, and the sort uses their figures |
+| Format | All, Shorts (vertical or square, 3 minutes at most), Long videos; before publication, a video is a Short when its texts say `#Shorts` |
+| Channel | one of the channels ticked (only shown when there are several) |
 | To answer only | videos with comments waiting for a reply |
 | Sort | Newest, 24 h progression, Views, Engagement rate ((likes + comments + shares) / views; YouTube once Analytics gives its shares), Watched on average (YouTube), Comments to answer |
 
@@ -124,7 +162,10 @@ button, the video cards are shorter and every window fills the screen. A page le
 own after a new deployment (or proposes it if a window or a field is in use).
 
 A video matches if one of the shown platforms matches. Videos without a value for the sort go last.
-Filters and sort are remembered by the browser (not the search).
+The filters, the sort and the search are written in the address (`?format=short&status=public&q=maths`):
+a reload keeps them, and the link shows the same list to someone else (who only sees the channels
+they may see). Opened without any of this, the page takes the filters and sort last used in the
+browser (not the search).
 
 ## Refresh
 

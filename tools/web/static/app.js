@@ -15,17 +15,17 @@ function el(tag, attrs = {}, ...children) {
     if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
     else if (key === "class") node.className = value;
     else if (key === "value") node.value = value;
-    else node.setAttribute(key, value === true ? "" : value);
+    else node.setAttribute(key, value === true ? "" : ["title", "placeholder", "aria-label", "alt"].includes(key) ? translate(value) : value);
   }
-  node.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
+  node.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false).map((c) => (typeof c === "string" ? translate(c) : c)));
   return node;
 }
 
-const num = (n) => (n === null || n === undefined ? "—" : n.toLocaleString("en-GB"));
+const num = (n) => (n === null || n === undefined ? "—" : n.toLocaleString(LOCALE));
 const when = (iso) => {
   const d = new Date(iso);
   if (!iso || Number.isNaN(d.getTime())) return "";
-  return d.toLocaleString("en-GB", iso.length === 10 ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" });
+  return d.toLocaleString(LOCALE, iso.length === 10 ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" });
 };
 // 10,141 -> 10.1k, 1,200,000 -> 1.2M (below 10,000 the full number); the full number is in the title
 const short = (n) => {
@@ -47,7 +47,7 @@ function toast(message, bad = false) {
   const box = $("toast");
   // a modal dialog covers the page: the message must be inside it to be seen
   ($("dialog").open ? $("dialog") : document.body).append(box);
-  box.textContent = message;
+  box.textContent = translate(message);
   box.className = bad ? "bad" : "";
   box.hidden = false;
   clearTimeout(toast.timer);
@@ -118,10 +118,11 @@ function syncUrl() {
   window.history.replaceState(null, "", url); // the address can be shared; the page stays
   const names = [...new Set(channels().map((c) => c.account))];
   fillChannelFilter();
+  writeFilterUrl(); // a channel no longer ticked leaves the filter too
   document.title = names.length ? `video-studio — ${names.join(" / ")}` : "video-studio";
   const label = $("chan-label");
   if (label) {
-    label.textContent = names.length ? `Channels: ${names.join(", ")}` : "Channels: none";
+    label.textContent = translate(names.length ? `Channels: ${names.join(", ")}` : "Channels: none");
     label.removeAttribute("title"); // the details are in the page tooltip (channelDetails)
   }
 }
@@ -174,7 +175,8 @@ async function resetPage() {
   // nothing of the previous selection must stay on screen
   data = null; watch = null; openComments = null; audiences.clear(); owner.clear();
   reports = null; reportsError = null; perf = null; details.clear(); drafts.clear();
-  for (const id of ["tiles", "list", "errors", "pending", "next"]) $(id).replaceChildren();
+  resetPlanner();
+  for (const id of ["tiles", "list", "errors", "pending", "next", "related"]) $(id).replaceChildren();
   $("updated").textContent = "Loading…";
   await start();
 }
@@ -195,7 +197,7 @@ async function api(path, body, scope) {
   const res = await fetch(path, options);
   if (res.type === "opaqueredirect" || res.status === 401) {
     // sign-in expired: a full page load goes through the login page again (typed replies are lost)
-    if (!drafts.size || window.confirm("Your session has expired. Sign in again? Unsent replies will be lost.")) {
+    if (!drafts.size || window.confirm(translate("Your session has expired. Sign in again? Unsent replies will be lost."))) {
       window.location.reload();
     }
     throw new Error("Session expired.");
@@ -307,7 +309,7 @@ function sparkline(values) {
 }
 
 // one figure of a channel tile; details: [key, build] for the tooltip of this figure only
-function figure(label, count, base, change, details) {
+function channelFigure(label, count, base, change, details) {
   const node = el("div", { class: "fig" },
     el("div", { class: "label" }, label),
     el("div", { class: "value", title: num(count) }, short(count)),
@@ -404,7 +406,7 @@ function withAudience(content, account) {
 
 const heading = (text) => el("h4", {}, text);
 const nothing = (text) => el("p", { class: "muted" }, text);
-const countryName = (code) => (/^[A-Z]{2}$/.test(code) ? new Intl.DisplayNames(["en"], { type: "region" }).of(code) : code);
+const countryName = (code) => (/^[A-Z]{2}$/.test(code) ? new Intl.DisplayNames([LANG], { type: "region" }).of(code) : code);
 
 // coloured title of the details: the colour tells the platform
 function tipHead(title, subtitle, platform) {
@@ -652,7 +654,7 @@ window.addEventListener("message", (e) => {
   if (e.data?.type === "onPlayerReady") current.reloading = false;
   if (!["onPlayerError", "onError"].includes(e.data?.type) || current.reloading) return;
   if (current.retries >= 2) {
-    $("player-note").textContent = "TikTok does not play this video here: use “Open on TikTok” or “Server file”.";
+    $("player-note").textContent = translate("TikTok does not play this video here: use “Open on TikTok” or “Server file”.");
     $("player-note").hidden = false;
     fitPlayer();
     return;
@@ -742,14 +744,17 @@ const SORTS = {
   },
   pending: { value: (rows) => total(rows, (r) => r.pending), text: (v) => `${num(v)} to answer` },
 };
-const FILTERS = { "f-status": "all", "f-platform": "all", "f-sort": "date", "f-pending": false };
+const FILTERS = { "f-status": "all", "f-platform": "all", "f-format": "all", "f-sort": "date", "f-pending": false };
+let linkedChannel = null; // "Channel" filter of the address, until the channels are known
 
 function selection() {
   const status = $("f-status").value, platform = $("f-platform").value, sort = SORTS[$("f-sort").value];
   const channel = $("f-channel").value; // "all", or "<platform>:<account>" among the channels ticked
   const words = $("f-text").value.toLowerCase().split(/\s+/).filter(Boolean);
   const list = [];
+  const format = $("f-format").value;
   for (const video of data.videos) {
+    if (format !== "all" && video.format !== format) continue;
     const rows = video.platforms.filter((p) => (platform === "all" || p.platform === platform)
       && (channel === "all" || `${p.platform}:${p.account}` === channel));
     const haystack = [video.title, video.folder, video.tiktok_caption].join(" ").toLowerCase();
@@ -771,19 +776,20 @@ function renderList() {
   const empty = data.videos.length ? "No video matches these filters." : "No video yet.";
   $("list").replaceChildren(...[notice].filter(Boolean),
     ...(list.length ? list.map(videoCard) : [el("p", { class: "muted" }, empty)]));
-  $("f-count").textContent = list.length === data.videos.length ? `${list.length} video(s)` : `${list.length} of ${data.videos.length}`;
+  $("f-count").textContent = translate(list.length === data.videos.length ? `${list.length} video(s)` : `${list.length} of ${data.videos.length}`);
   $("f-count").classList.toggle("all", list.length === data.videos.length);
   // after the details of the new lines have taken over: close those whose line is gone
   queueMicrotask(() => { if (tip && !tip.anchor.isConnected) hideTip(); });
   const active = Object.entries(FILTERS)
     .filter(([id, fallback]) => (id === "f-pending" ? $(id).checked : $(id).value) !== fallback).length;
   const shown = active + ($("f-channel").value !== "all" ? 1 : 0);
-  $("f-toggle").textContent = shown ? `Filters (${shown})` : "Filters";
+  $("f-toggle").textContent = translate(shown ? `Filters (${shown})` : "Filters");
 }
 
 // the "Channel" filter offers the channels ticked in the list (hidden when there is only one)
 function fillChannelFilter() {
-  const select = $("f-channel"), before = select.value;
+  const select = $("f-channel"), before = linkedChannel ?? select.value;
+  if (channels().length) linkedChannel = null;
   const options = channels().map((c) => el("option", { value: `${c.platform}:${c.account}` }, `${NAMES[c.platform]} · ${c.account}`));
   select.replaceChildren(el("option", { value: "all" }, "All"), ...options);
   select.value = options.some((o) => o.value === before) ? before : "all";
@@ -794,6 +800,35 @@ function fillChannelFilter() {
 function saveFilters() {
   const values = Object.fromEntries(Object.keys(FILTERS).map((id) => [id, id === "f-pending" ? $(id).checked : $(id).value]));
   try { localStorage.setItem("vs-filters", JSON.stringify(values)); } catch { /* private window */ }
+  writeFilterUrl();
+}
+
+// the filters are in the address too (f-status -> status, the search -> q): a reload keeps them and
+// the link shows the same list to someone else; a default value is left out
+function writeFilterUrl() {
+  const url = new URL(window.location.href);
+  const put = (key, value) => { if (value) url.searchParams.set(key, value); else url.searchParams.delete(key); };
+  for (const [id, fallback] of Object.entries(FILTERS)) {
+    const value = id === "f-pending" ? $(id).checked : $(id).value;
+    put(id.slice(2), value === fallback ? "" : value === true ? "1" : value);
+  }
+  const channel = linkedChannel ?? $("f-channel").value;
+  put("channel", channel === "all" ? "" : channel);
+  put("q", $("f-text").value);
+  try { window.history.replaceState(null, "", url); } catch { /* too many changes at once */ }
+}
+
+// the filters of a shared link or a reload; null for a bare address (the browser's own choice then)
+function addressFilters() {
+  const params = new URLSearchParams(window.location.search);
+  const keys = [...PLATFORMS, ...Object.keys(FILTERS).map((id) => id.slice(2)), "channel", "q"];
+  if (!keys.some((key) => params.has(key))) return null;
+  $("f-text").value = params.get("q") || "";
+  linkedChannel = params.get("channel");
+  return Object.fromEntries(Object.keys(FILTERS).map((id) => {
+    const value = params.get(id.slice(2));
+    return [id, id === "f-pending" ? value === "1" : value];
+  }));
 }
 
 function applyFilters(values) {
@@ -810,7 +845,7 @@ async function copy(text, what = "Caption") {
 }
 
 function render() {
-  $("updated").textContent = data.collected_at ? `Counters of ${when(data.collected_at)}` : "No collection yet";
+  $("updated").textContent = translate(data.collected_at ? `Counters of ${when(data.collected_at)}` : "No collection yet");
   $("errors").replaceChildren(...data.errors.map((e) => el("div", { class: "warn" }, e)));
   const tiles = [];
   // one tile per channel: its views and its subscribers/followers side by side, each with its own details
@@ -823,16 +858,16 @@ function render() {
     const youtube = platform === "youtube"; // subscribers; no "following" or account likes
     const figures = [];
     if (t) {
-      figures.push(figure("Views", t.views, `${t.videos} video(s) · ${short(t.likes)} likes`, t.delta24,
+      figures.push(channelFigure("Views", t.views, `${t.videos} video(s) · ${short(t.likes)} likes`, t.delta24,
         youtube ? [`viewers ${account}`, () => viewerDetails(account)] : null));
     }
     if (a) {
-      figures.push(figure(youtube ? "Subscribers" : "Followers", a.followers,
+      figures.push(channelFigure(youtube ? "Subscribers" : "Followers", a.followers,
         youtube ? `${short(a.videos)} public video(s)` : `following ${short(a.following)} · ${short(a.likes)} likes`, a.delta24,
         [`${platform} ${account}`, youtube ? () => subscriberDetails(account) : () => followerDetails(a)]));
     }
     const comments = youtube ? data.comments.get(account) : null;
-    if (comments) figures.push(figure("Comments to answer", comments.todo, `out of ${num(comments.total)} collected`));
+    if (comments) figures.push(channelFigure("Comments to answer", comments.todo, `out of ${num(comments.total)} collected`));
     const broken = data.broken.has(`${platform}:${account}`);
     const state = broken ? "authorization to renew" : "authorization OK";
     // the colour of the title tells the platform, its tooltip names it
@@ -847,6 +882,8 @@ function render() {
   $("pending-count").textContent = data.pending.length;
   // do not rebuild the list while a reply is being typed there
   if (!$("pending").contains(document.activeElement)) renderPending();
+  renderPlanner();
+  renderRelated();
 }
 
 function renderPending() {
@@ -868,7 +905,7 @@ function commentBlock(c, extra = {}) {
   return el("div", { class: c.mine ? "comment mine" : "comment" },
     el("div", { class: "chead" }, avatar, el("strong", {}, c.author),
       el("span", { class: "muted" }, [when(c.published), c.edited ? "edited" : "", likes ? `${likes} like(s)` : ""].filter(Boolean).join(" · "))),
-    el("div", { class: "ctext" }, c.text));
+    el("div", { class: "ctext" }, raw(c.text)));
 }
 
 function replyBox(threadId, prefill, after, account) {
@@ -913,7 +950,7 @@ function ownActions(comment, node) {
     area.focus();
   };
   const remove = (e) => {
-    if (!window.confirm(`Delete your comment permanently?\n\n${comment.text}`)) return;
+    if (!window.confirm(translate(`Delete your comment permanently?\n\n${comment.text}`))) return;
     guard(e.currentTarget, async () => {
       await api(`/api/youtube/comments/${encodeURIComponent(comment.id)}/delete`, {}, { youtube: openComments?.account });
       toast("Comment deleted.");
@@ -959,7 +996,7 @@ async function reloadComments() {
   if (openComments !== current) return; // the dialog moved on while loading
   const content = [
     el("div", { class: "actions" }, el("button", { type: "button", onclick: (e) => guard(e.currentTarget, reloadComments) }, "Reload"),
-      el("span", { class: "muted" }, `${result.threads.length} thread(s), read at ${new Date().toLocaleTimeString("en-GB")}`),
+      el("span", { class: "muted" }, `${result.threads.length} thread(s), read at ${new Date().toLocaleTimeString(LOCALE)}`),
       link(`https://www.youtube.com/watch?v=${encodeURIComponent(current.videoId)}`, "Open on YouTube")),
     ...result.threads.map(threadBlock),
   ];
@@ -974,7 +1011,7 @@ function openDialog(title, ...content) {
   perf = null;
   $("dialog").classList.remove("playerbox", "perfbox");
   $("dialog").style.width = "";
-  $("dtitle").textContent = title;
+  $("dtitle").textContent = translate(title);
   $("dbody").replaceChildren(...content.filter(Boolean));
   if (!$("dialog").open) $("dialog").showModal();
 }
@@ -1020,7 +1057,7 @@ async function editVideo(id) {
     save);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    if (privacy.value !== v.privacy && !window.confirm(`Change the visibility from "${v.privacy}" to "${privacy.value}" on YouTube?`)) return;
+    if (privacy.value !== v.privacy && !window.confirm(translate(`Change the visibility from "${v.privacy}" to "${privacy.value}" on YouTube?`))) return;
     guard(save, async () => {
       const changes = {};
       if (title.value !== v.title) changes.title = title.value;
@@ -1067,7 +1104,7 @@ async function editProject(folder) {
       try {
         await api(path, changes);
       } catch (error) {
-        if (!error.confirm || !window.confirm(`${error.message}\n\nContinue?`)) throw error;
+        if (!error.confirm || !window.confirm(`${translate(error.message)}\n\n${translate("Continue?")}`)) throw error;
         await api(path, { ...changes, confirm_past: true });
       }
       $("dialog").close();
@@ -1097,7 +1134,7 @@ function watchSummary(p) {
 function svgNode(name, attrs, text) {
   const node = document.createElementNS("http://www.w3.org/2000/svg", name);
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
-  if (text !== undefined) node.textContent = text;
+  if (text !== undefined) node.textContent = translate(text);
   return node;
 }
 
@@ -1150,7 +1187,7 @@ function compareTexts(p, youtube) {
   };
 }
 
-function infoField(label, text, buttons, content = text) {
+function infoField(label, text, buttons, content = raw(text)) {
   return el("div", { class: "infofield" },
     el("div", { class: "infohead" }, el("strong", {}, label),
       el("span", { class: "actions" }, buttons.map(([name, value, what]) => el("button",
@@ -1172,7 +1209,7 @@ function platformInfo(p, youtube) {
     const result = highlight ? compareTexts(p, youtube) : null;
     box.replaceChildren(...[
       infoField("Caption", p.text, [["Copy", p.text, `${name} caption`], ["Text only", p.body, "Text"],
-        ["Hashtags only", p.hashtags.join(" "), "Hashtags"]], result ? result.marked : p.text),
+        ["Hashtags only", p.hashtags.join(" "), "Hashtags"]], result ? result.marked.map((x) => (typeof x === "string" ? raw(x) : x)) : raw(p.text)),
       p.dropped.length ? el("div", { class: "muted" }, `${p.dropped.join(" ")} left out: 5 hashtags at most.`) : null,
       result?.missing.length ? el("div", { class: "muted" }, `On YouTube but not here: ${result.missing.join("   ")}`) : null,
     ].filter(Boolean));
@@ -1189,11 +1226,12 @@ function platformInfo(p, youtube) {
 // the questions to type in YouTube Studio, each text with its own copy button
 function quizInfo(quiz) {
   const line = (text, what, ...before) => el("div", { class: "quizline" },
-    el("span", {}, ...before, text),
+    el("span", {}, ...before, raw(text)),
     el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => copy(text, what)) }, "Copy"));
   return [
     ...quiz.questions.map((q, i) => el("div", { class: "infofield" },
-      el("div", { class: "infohead" }, el("strong", {}, `Question ${i + 1} · ${q.at}`)),
+      el("div", { class: "infohead" }, el("strong", {}, `Question ${i + 1} · ${q.at}`),
+        el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => copy(q.at, "Duration")) }, "Copy duration")),
       el("div", { class: "infotext" }, line(q.question, `Question ${i + 1}`),
         q.answers.map((a) => line(a.text, "Answer", el("span", { class: a.right ? "quizright" : "quizwrong" },
           a.right ? "✓ " : "○ ")))))),
@@ -1243,7 +1281,8 @@ async function showInfo(folder, first) {
     const on = chosen === "quiz" ? quizTab : chosen === "subtitles" ? subTab : tabs[p.platforms.indexOf(chosen)];
     tabs.forEach((tab) => tab.setAttribute("aria-selected", String(tab === on)));
     panel.replaceChildren(...(chosen === "quiz" ? quizInfo(p.quiz)
-      : chosen === "subtitles" ? subtitleInfo(p.subtitles) : platformInfo(chosen, p.platforms[0])));
+      : chosen === "subtitles" ? subtitleInfo(p.subtitles) : [...platformInfo(chosen, p.platforms[0]),
+        ...(chosen.platform === "youtube" ? relatedInfo(folder) : [])]));
   };
   select(first === "quiz" && quizTab ? "quiz" : first === "subtitles" && subTab ? "subtitles" : p.platforms[0]);
   openDialog(`Video info — ${folder}`,
@@ -1271,7 +1310,7 @@ function editJson(p) {
     try {
       await api(path, body);
     } catch (error) {
-      if (!error.confirm || !window.confirm(`${error.message}\n\nContinue?`)) throw error;
+      if (!error.confirm || !window.confirm(`${translate(error.message)}\n\n${translate("Continue?")}`)) throw error;
       await api(path, { ...body, confirm_past: true });
     }
     toast("Saved on the server.");
@@ -1300,30 +1339,36 @@ async function showVersion() {
   if (shownBuild !== null) {
     if (build === shownBuild) return;
     const busy = $("dialog").open || drafts.size || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)
-      || $("f-text").value;
+      || $("f-text").value || plan.pending.size;
     if (busy) $("update").hidden = false;
     else window.location.reload();
     return;
   }
   shownBuild = build;
-  $("version").textContent = [
+  $("version").textContent = translate([
     `video-studio ${v.version || "unknown version"}`,
     v.commit ? `build ${v.commit}${v.built ? ` of ${when(v.built)}` : ""}` : "no build information",
     v.runtime === "docker" ? "running in Docker" : "running in plain Python (no container)",
     `started ${when(v.started)}`,
-  ].join(" · ");
+  ].join(" · "));
 }
 
 // ----------------------------------------------------------------------- start
 function showTab(name) {
-  for (const tab of ["videos", "pending", "next"]) {
+  for (const tab of ["videos", "pending", "next", "planning", "related"]) {
     $(tab).hidden = tab !== name;
     $(`tab-${tab}`).classList.toggle("active", tab === name);
   }
+  document.body.classList.toggle("planning", name === "planning"); // full width, no tiles (style.css)
+  if (name !== "planning") closeSheet();
+  // the address opens the tab again (bookmark)
+  window.history.replaceState(null, "", name === "planning" ? "#planning" : window.location.pathname + window.location.search);
 }
 $("tab-videos").addEventListener("click", () => showTab("videos"));
 $("tab-pending").addEventListener("click", () => { showTab("pending"); guard(null, () => load("auto")); });
 $("tab-next").addEventListener("click", () => { showTab("next"); renderNext(); guard(null, loadReports); });
+$("tab-planning").addEventListener("click", () => { showTab("planning"); renderPlanner(); guard(null, () => load("auto")); });
+$("tab-related").addEventListener("click", () => { showTab("related"); renderRelated(); guard(null, () => load("auto")); });
 $("refresh").addEventListener("click", (e) => guard(e.currentTarget, async () => {
   await load("force");
   toast("Counters refreshed.");
@@ -1344,12 +1389,12 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideTip();
 document.addEventListener("pointerdown", (e) => { if (tip && !tipBox.contains(e.target) && !tip.anchor.contains(e.target)) hideTip(); });
 window.addEventListener("resize", () => { if (tip) placeTip(); });
 
-let saved = null;
-try { saved = JSON.parse(localStorage.getItem("vs-filters")); } catch { /* no storage */ }
+let saved = addressFilters();
+if (!saved) try { saved = JSON.parse(localStorage.getItem("vs-filters")); } catch { /* no storage */ }
 applyFilters(saved);
 for (const id of Object.keys(FILTERS)) $(id).addEventListener("change", () => { saveFilters(); renderList(); });
-$("f-channel").addEventListener("change", renderList);
-$("f-text").addEventListener("input", renderList);
+$("f-channel").addEventListener("change", () => { writeFilterUrl(); renderList(); });
+$("f-text").addEventListener("input", () => { writeFilterUrl(); renderList(); });
 $("f-toggle").addEventListener("click", () => {
   const open = $("f-panel").classList.toggle("open");
   $("f-toggle").setAttribute("aria-expanded", String(open));
@@ -1383,5 +1428,7 @@ function start() {
   });
 }
 
+initPlanner();
+if (window.location.hash === "#planning") { showTab("planning"); renderPlanner(); }
 guard(null, showVersion);
 guard(null, initAccounts).then(start);

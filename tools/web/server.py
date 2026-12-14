@@ -43,7 +43,9 @@ from settings import get  # noqa: E402
 P = "web"
 STATIC = Path(__file__).resolve().parent / "static"
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-         "/performance.js": ("performance.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
+         "/performance.js": ("performance.js", "text/javascript"), "/planner.js": ("planner.js", "text/javascript"),
+         "/i18n.js": ("i18n.js", "text/javascript"), "/related.js": ("related.js", "text/javascript"),
+         "/style.css": ("style.css", "text/css"),
          # flag-icons (MIT, static/flags/LICENSE): one per subtitle language
          **{f"/flags/{c}.svg": (f"flags/{c}.svg", "image/svg+xml") for c in ("fr", "us", "de", "es", "cn", "in")}}
 SECRET_NAME = "web.proxy.json"

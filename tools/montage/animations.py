@@ -5,6 +5,7 @@ An animation is a sequence of pictures of constant size, computed frame by frame
 from __future__ import annotations
 
 import math
+import re
 from typing import Callable
 
 from PIL import Image, ImageDraw
@@ -153,7 +154,7 @@ def words(text: str, times: list[float] | None = None, per_word: float = 0.28, s
 
     times: start of each word in seconds since the overlay start (default: one every `per_word`).
     """
-    items = text.split()
+    items = [w for w in re.split(r"[ \t\r\n]+", text) if w]   # a no-break space keeps two words together
     if not items:
         die("words(): empty text")
     times = times or [i * per_word for i in range(len(items))]

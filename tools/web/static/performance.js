@@ -241,7 +241,7 @@ function retentionChart(rows, seconds, drop) {
     dot.setAttribute("cx", x(row.elapsedVideoTimeRatio));
     dot.setAttribute("cy", y(row.audienceWatchRatio));
     dot.setAttribute("visibility", "visible");
-    readout.textContent = `At ${at(row.elapsedVideoTimeRatio)}: ${percent(row.audienceWatchRatio)}`;
+    readout.textContent = translate(`At ${at(row.elapsedVideoTimeRatio)}: ${percent(row.audienceWatchRatio)}`);
   };
   svg.addEventListener("pointermove", read);
   svg.addEventListener("pointerdown", read);

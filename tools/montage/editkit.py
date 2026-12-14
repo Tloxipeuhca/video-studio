@@ -49,6 +49,16 @@ COVER_TOP = (H - W * 4 // 3) // 2   # profile grids keep only the centred 3:4 ar
 COVER_FRAMES = FPS // 2             # cover held 0.5 s at the start: with 50 ms TikTok skipped past it
 
 
+def set_fps(fps: int) -> None:
+    """Frame rate of the output (60 by default). Call it before building the Timeline.
+
+    Use the rate of the source when it does not divide 60, so that no picture is shown longer than another.
+    """
+    global FPS, COVER_FRAMES
+    FPS = fx.FPS = fps
+    COVER_FRAMES = fps // 2
+
+
 # =========================================================== Timeline
 class Timeline:
     """Ordered list of source segments, placed one after the other on the output.
@@ -428,7 +438,9 @@ def _render_segment(src, sg, hdr, has_audio, path):
         span = pre + 0.2
         vf = (f"fps={FPS},trim=start={s0:.4f}:end={s0 + 0.04:.4f},setpts=PTS-STARTPTS,fps={FPS},"
               f"{_crop(sg['crop'])}{tm},{scale},tpad=stop_mode=clone:stop_duration={sg['dur'] + 0.2},"
-              f"trim=end={sg['dur']:.4f},setpts=PTS-STARTPTS,eq=contrast=1.12:saturation=1.35,vignette=PI/4")
+              f"trim=end={sg['dur']:.4f},setpts=PTS-STARTPTS")
+        if not sg.get("plain"):                       # the frozen picture is marked, unless plain=True
+            vf += ",eq=contrast=1.12:saturation=1.35,vignette=PI/4"
         vf += "".join(f",{f}" for f in [fx.zoom_filter(sg), *fx.motion_filters(sg)] if f)
         if sg.get("extra"):
             vf += "," + sg["extra"]

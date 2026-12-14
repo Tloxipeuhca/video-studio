@@ -29,6 +29,7 @@ import watch  # noqa: E402
 from caption import HASHTAG, limit_hashtags  # noqa: E402
 from common import (MAX_ATTEMPTS, PublishError, caption_for, entry_key, log, parse_schedule,  # noqa: E402
                     read_json, lock_path, single_instance)
+from schedule import publish_time  # noqa: E402
 from render import ACCOUNT_ID, delta_24h, hourly_views, series  # noqa: E402
 from watch import end_ratio, report_rows  # noqa: E402,F401
 
@@ -42,6 +43,8 @@ REFRESH_FORCE = 15   # seconds: minimum delay between two manual refreshes
 ANALYTICS_TTL = 3600  # seconds: watch statistics move slowly (days of delay)
 ANALYTICS_RETRY = 60
 TIMER_PLATFORMS = ("youtube", "tiktok")  # platforms published by the systemd timer (run.py default)
+YOUTUBE_LINK = re.compile(r"(?:youtu\.be/|youtube\.com/(?:watch\?v=|shorts/))([A-Za-z0-9_-]{11})")
+TAGS_LIMIT = 500  # characters of all the tags of a YouTube video together
 TRAILING_HASHTAGS = re.compile(rf"(?:\s*{HASHTAG.pattern})+\s*$")
 PRIVACY = ("public", "unlisted", "private")
 TIKTOK_PRIVACY = {"PUBLIC_TO_EVERYONE": ("public", "Public"), "SELF_ONLY": ("private", "Only me"),
@@ -142,6 +145,56 @@ def visibility(platform: str, entry: dict | None, video: dict | None, meta: dict
     return out("planned", "Planned", f"{at:%Y-%m-%d %H:%M}, {planned}")
 
 
+def row_time(platform: str, state: str, entry: dict | None, video: dict | None, meta: dict | None) -> str | None:
+    """When a video goes out (or went out) on a platform, for the planning; None without a date.
+
+    A video uploaded in private without a release time has none: it waits to be scheduled.
+    """
+    if video:
+        if state == "scheduled":
+            return video.get("publish_at")
+        return None if platform == "youtube" and state == "private" else video.get("published")
+    if entry:
+        return entry.get("publishAt") or entry.get("uploadedAt")
+    if (meta or {}).get("schedule") and platform in TIMER_PLATFORMS:
+        try:
+            return parse_schedule(meta["schedule"]).isoformat()
+        except PublishError:
+            return None
+    return None
+
+
+def linked_videos(meta: dict) -> list[str]:
+    """YouTube videos the texts send the viewer to (a Short and its full lesson)."""
+    texts = [meta.get("description"), meta.get("caption"), (meta.get("youtube") or {}).get("description")]
+    return list(dict.fromkeys(i for t in texts if isinstance(t, str) for i in YOUTUBE_LINK.findall(t)))
+
+
+def tag_list(value) -> list[str]:
+    """Tags typed on the page (commas) or sent as a list, checked."""
+    tags = value if isinstance(value, list) else str(value or "").split(",")
+    tags = [str(t).strip() for t in tags if str(t).strip()]
+    if len(",".join(tags)) > TAGS_LIMIT or any("<" in t or ">" in t for t in tags):
+        raise PublishError(f"The tags are limited to {TAGS_LIMIT} characters in all, without < or >.")
+    return tags
+
+
+def same_instant(a: str | None, b: str | None) -> bool:
+    return parse_date(a) == parse_date(b)
+
+
+SHORT_MAX_S = 180  # a YouTube Short: vertical or square, three minutes at most
+
+
+def video_format(rows: list[dict], meta: dict, title: str | None) -> str:
+    """"short" or "long", from what a platform measured; before publication, from the #Shorts of the texts."""
+    for row in rows:
+        if row.get("duration"):
+            return "short" if row["duration"] <= SHORT_MAX_S and (row.get("ratio") or 0) <= 1 else "long"
+    texts = [title, meta.get("description"), meta.get("caption"), (meta.get("youtube") or {}).get("description")]
+    return "short" if any("#shorts" in t.lower() for t in texts if isinstance(t, str)) else "long"
+
+
 # ------------------------------------------------------------------- video info
 def platform_texts(meta: dict, published: dict) -> list[dict]:
     """What each platform receives, YouTube first, and what differs from YouTube on the others.
@@ -198,6 +251,16 @@ def read_quiz(path: Path) -> dict | None:
     return {"questions": questions, "comment": "\n".join(comment).strip()} if questions else None
 
 
+def edit_texts(meta: dict) -> dict:
+    """The text each platform will receive, as written in publish.json (its own value, else the common one)."""
+    youtube, tiktok = meta.get("youtube") or {}, meta.get("tiktok") or {}
+    return {"youtube": {"title": youtube.get("title") or meta.get("title", ""),
+                        "description": youtube.get("description") or meta.get("description", ""),
+                        "tags": youtube.get("tags") or meta.get("tags", [])},
+            "tiktok": {"caption": tiktok.get("caption") or meta.get("caption", ""),
+                       "hashtags": meta.get("hashtags", [])}}
+
+
 def subtitle_tracks(folder: Path, meta: dict) -> list[tuple[str, Path]]:
     """[(language, file)] beside the video: <video>.srt in the language of publish.json, first, then
     <video>.<language>.srt."""
@@ -234,6 +297,7 @@ def build_dashboard(state: dict, history: list[dict], local: list[dict], now: da
     def platform_row(platform: str, entry, video, meta, given_up=False) -> dict:
         row = {"platform": platform,
                **visibility(platform, entry, video, meta, platform not in failed, now, given_up)}
+        row["at"] = row_time(platform, row["state"], entry, video, meta)
         if not video:
             return row | {"url": (entry or {}).get("url")}
         pts = series(history, platform, video["id"])
@@ -274,16 +338,19 @@ def build_dashboard(state: dict, history: list[dict], local: list[dict], now: da
         items.append({
             "folder": lv["folder"], "title": lv["title"] or lv["folder"], "youtube_id": youtube_id,
             "date": min(dates) if dates else (meta.get("schedule") or lv["folder"][:10]),
-            "schedule": meta.get("schedule"), "tiktok_caption": text,
+            "schedule": meta.get("schedule"), "tiktok_caption": text, "links": linked_videos(meta),
             "unpublished": any(not published.get(p) for p in TIMER_PLATFORMS
                                if p in lv.get("targets", TIMER_PLATFORMS)),
+            "format": video_format(rows, meta, lv["title"]),
             "platforms": rows})
     for v in orphans:
+        row = platform_row(v["platform"], None, v, None)
         items.append({
             "folder": None, "title": v.get("title") or "(untitled)", "date": v.get("published"),
             "youtube_id": v["id"] if v["platform"] == "youtube" else None, "schedule": None,
-            "tiktok_caption": None, "unpublished": False,
-            "platforms": [platform_row(v["platform"], None, v, None)]})
+            "tiktok_caption": None, "unpublished": False, "links": [],
+            "format": video_format([row], {}, v.get("title")),
+            "platforms": [row]})
     items.sort(key=lambda i: i["date"] or "", reverse=True)
 
     videos = state.get("videos", [])
@@ -654,11 +721,16 @@ class Studio:
         self._require_video(video_id)
         v = self._video_resource(self.youtube(), video_id)
         return {"id": video_id, "title": v["snippet"].get("title", ""),
-                "description": v["snippet"].get("description", ""),
+                "description": v["snippet"].get("description", ""), "tags": v["snippet"].get("tags", []),
                 "privacy": v["status"].get("privacyStatus"), "publish_at": v["status"].get("publishAt")}
 
     def update_video(self, video_id: str, changes: dict) -> dict:
-        """Title, description and visibility. Only the modified part is sent: the API replaces it whole."""
+        """Title, description, tags, visibility and release time. Only the modified part is sent: the API
+        replaces it whole.
+
+        "expected" holds the values the page was showing: if YouTube has others (changed in YouTube
+        Studio meanwhile), nothing is written without "overwrite".
+        """
         self._require_video(video_id)
         svc = self.youtube()
         current = self._video_resource(svc, video_id)
@@ -669,6 +741,21 @@ class Studio:
                   ("privacyStatus", "publishAt", "embeddable", "license", "publicStatsViewable",
                    "selfDeclaredMadeForKids", "containsSyntheticMedia") if k in current["status"]}
         parts = {}
+        expected = changes.get("expected") or {}
+        if expected and not changes.get("overwrite"):
+            seen = {"title": snippet.get("title", ""), "description": snippet.get("description", ""),
+                    "tags": snippet.get("tags", []), "privacy": status.get("privacyStatus")}
+            moved = [k for k, v in seen.items() if k in expected and expected[k] != v]
+            if "publish_at" in expected and not same_instant(expected["publish_at"], status.get("publishAt")):
+                moved.append("release time")
+            if moved:
+                raise NeedsConfirmation(f"Changed on YouTube since it was read: {', '.join(moved)}. "
+                                        "Replace it with your version?")
+        if changes.get("tags") is not None:
+            tags = tag_list(changes["tags"])
+            if tags != snippet.get("tags", []):
+                snippet["tags"] = tags
+                parts["snippet"] = snippet
         title = changes.get("title")
         if title is not None:
             title = str(title).strip()
@@ -693,6 +780,16 @@ class Studio:
                 status["privacyStatus"] = privacy
                 status.pop("publishAt", None)  # a manual change cancels the scheduled release
                 parts["status"] = status
+        if "publish_at" in changes:
+            if changes["publish_at"]:
+                if status.get("privacyStatus") != "private":
+                    raise PublishError("Only a private video can be scheduled.")
+                at = publish_time(str(changes["publish_at"]))
+                if not same_instant(at.isoformat(), status.get("publishAt")):
+                    status["publishAt"] = at.strftime("%Y-%m-%dT%H:%M:%SZ")
+                    parts["status"] = status
+            elif status.pop("publishAt", None):
+                parts["status"] = status
         if not parts:
             return {"changed": []}
         svc.videos().update(part=",".join(parts), body={"id": video_id, **parts}).execute()
@@ -702,7 +799,7 @@ class Studio:
                 if v["platform"] == "youtube" and v["id"] == video_id:
                     v["title"] = snippet.get("title", v["title"])
                     if "status" in parts:
-                        v["privacy"], v["publish_at"] = status["privacyStatus"], None
+                        v["privacy"], v["publish_at"] = status["privacyStatus"], status.get("publishAt")
                     self.write_state(state)
         return {"changed": sorted(parts)}
 
@@ -889,7 +986,7 @@ class Studio:
                 "caption": meta.get("caption", ""), "hashtags": meta.get("hashtags", []),
                 "schedule": meta.get("schedule", ""),
                 "youtube_privacy": (meta.get("youtube") or {}).get("privacy", "public"),
-                "published": sorted(published)}
+                "published": sorted(published), "edit": edit_texts(meta)}
 
     def update_project(self, folder: str, changes: dict) -> dict:
         """Planned publication (publish.json). Videos already published are not modified by this."""
@@ -899,14 +996,22 @@ class Studio:
             path, _, published = self._project(folder)
             meta = read_json(path)
             before = json.dumps(meta, sort_keys=True)
+            # "platform": the text goes where that platform reads it (its own value when it has one)
+            own = meta.get(changes.get("platform") or "")
+            own = own if isinstance(own, dict) else {}
             for key, limit in (("title", 100), ("description", 5000), ("caption", 2200)):
                 if key in changes:
                     value = str(changes[key]).replace("\r\n", "\n").strip()
                     if len(value) > limit or (key == "title" and not value):
                         raise PublishError(f"Invalid {key} ({limit} characters at most"
                                            f"{', not empty' if key == 'title' else ''}).")
-                    if value != meta.get(key, ""):
-                        meta[key] = value
+                    target = own if own.get(key) else meta
+                    if value != target.get(key, ""):
+                        target[key] = value
+            if "tags" in changes:
+                tags, target = tag_list(changes["tags"]), own if own.get("tags") else meta
+                if tags != target.get("tags", []):
+                    target["tags"] = tags
             if "hashtags" in changes:
                 tags = [t if t.startswith("#") else f"#{t}"
                         for t in str(changes["hashtags"]).replace(",", " ").split()]

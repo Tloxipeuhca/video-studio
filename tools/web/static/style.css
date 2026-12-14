@@ -383,3 +383,111 @@ form.studio .actions { justify-content:flex-start }
 .extras .flags { display: flex; gap: 4px; padding: 2px 4px; border: 0; background: none; }
 .flag { width: 20px; height: 15px; border-radius: 2px; vertical-align: middle; }
 #dbody .subtitles textarea { display:block; width:100%; box-sizing:border-box; height:45vh; margin-top:8px; white-space:pre-wrap; }
+
+/* "Planning" tab (planner.js) */
+body.planning header, body.planning main { max-width:1600px }
+body.planning .tiles { display:none }
+@media (min-width:1200px) { body.pl-editing { padding-right:430px } }
+.pl-bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; font-size:13px }
+.pl-grow { flex:1 }
+.pl-seg { display:inline-flex; gap:2px; flex-wrap:wrap }
+.pl-bar button.on { border-color:var(--accent); color:var(--accent); font-weight:650 }
+.pl-c0 { --ch:#2a78d6 } .pl-c1 { --ch:#d0551c } .pl-c2 { --ch:#14865e } .pl-c3 { --ch:#8a4fc4 } .pl-c4 { --ch:#b8407a } .pl-c5 { --ch:#8a7400 }
+@media (prefers-color-scheme: dark) { .pl-c0 { --ch:#3987e5 } .pl-c1 { --ch:#e0662c } .pl-c2 { --ch:#22a878 } .pl-c3 { --ch:#a96fe0 } .pl-c4 { --ch:#dd639c } .pl-c5 { --ch:#c0a21a } }
+.pl-panel { background:var(--card); border:1px solid var(--line); border-radius:10px; min-width:0 }
+.pl-stock { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin-bottom:10px }
+.pl-stat { display:grid; gap:2px; background:var(--card); border:1px solid var(--line); border-left:4px solid var(--ch); border-radius:10px; padding:9px 13px }
+.pl-stat strong { font-size:18px }
+.pl-days { display:flex; gap:2px; margin:3px 0 } .pl-days span { flex:1; height:7px; border-radius:2px; background:var(--line) } .pl-days span.on { background:var(--ch) }
+#pl-alerts summary { cursor:pointer; font-weight:650; color:var(--fg) }
+.pl-alert { display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; padding:5px 0; border-top:1px solid var(--line) }
+.pl-alert button.pl-link { border:0; background:none; text-align:left; padding:2px 0; flex:1 1 260px; border-left:3px solid var(--warn); padding-left:8px; border-radius:0 }
+.pl-alert.bad button.pl-link { border-left-color:var(--bad) }
+.pl-pending { display:flex; gap:10px; align-items:center; flex-wrap:wrap; border:1px solid var(--ok); border-radius:10px; padding:9px 14px; margin-bottom:10px; background:var(--card); font-size:13px }
+.pl-pending ul { margin:4px 0 0; padding-left:18px } .pl-pending li.bad { color:var(--bad) }
+.pl-main { display:grid; grid-template-columns:230px minmax(0,1fr); gap:10px; align-items:start }
+.pl-main.wide { grid-template-columns:minmax(0,1fr) }
+.pl-tray { padding:10px } .pl-tray h3 { margin:0 0 8px }
+#pl-tray-list { display:grid; gap:6px; max-height:60vh; overflow:auto }
+.pl-card { border:1px solid var(--line); border-left:4px solid var(--ch); border-radius:8px; background:var(--bg); padding:6px 9px; font-size:12.5px; cursor:grab; user-select:none; overflow-wrap:anywhere }
+.pl-card small { display:block; color:var(--muted) }
+.pl-card.pl-st-planned { border-style:dashed; border-left-style:solid }
+.pl-card.pl-st-problem { border-color:var(--bad); border-left-color:var(--ch) }
+.pl-fixed { cursor:pointer !important }
+.pl-sel { box-shadow:0 0 0 2px var(--fg) }
+.pl-moved { outline:2px dashed var(--ok); outline-offset:1px }
+.pl-scroll { overflow-x:auto }
+.pl-inner { position:relative; min-width:750px }
+.pl-row { display:grid; grid-template-columns:190px minmax(0,1fr); border-bottom:1px solid var(--line) }
+.pl-name { padding:8px 10px; border-right:1px solid var(--line); font-size:12.5px; background:var(--card); position:sticky; left:0; z-index:3; overflow:hidden; overflow-wrap:anywhere }
+.pl-name small { display:block; color:var(--muted) }
+.pl-edge { box-shadow:inset 4px 0 0 var(--ch) }
+.pl-lane { position:relative; min-height:44px; overflow:hidden }
+.pl-tick { position:absolute; top:0; bottom:0; border-left:1px solid var(--line); padding-left:5px; font-size:11px; color:var(--muted); white-space:nowrap }
+.pl-tick.day { color:var(--fg); font-weight:650 }
+.pl-now { position:absolute; top:0; bottom:0; width:2px; background:var(--bad); pointer-events:none; z-index:2 }
+.pl-ev { position:absolute; z-index:1; height:28px; line-height:26px; padding:0 6px; border:1px solid var(--ch); border-radius:6px; background:color-mix(in srgb, var(--ch) 32%, var(--card)); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:grab; user-select:none }
+.pl-ev.pl-st-planned { border-style:dashed; background:color-mix(in srgb, var(--ch) 14%, var(--card)) }
+.pl-ev.pl-st-published { border-color:transparent; background:color-mix(in srgb, var(--ch) 14%, var(--card)); color:var(--muted) }
+.pl-ev.pl-st-hand { background:repeating-linear-gradient(45deg, color-mix(in srgb, var(--ch) 38%, var(--card)) 0 6px, color-mix(in srgb, var(--ch) 12%, var(--card)) 6px 12px) }
+.pl-ev.pl-st-problem { border:2px solid var(--bad); line-height:24px }
+button.pl-slot { position:absolute; height:28px; padding:0; border-style:dashed; background:none; color:var(--muted); font-size:11px; overflow:hidden }
+.pl-legend { display:flex; gap:16px; flex-wrap:wrap; padding:8px 12px; font-size:12px; color:var(--muted) }
+.pl-legend i { position:static; display:inline-block; width:28px; height:14px; margin-right:5px; vertical-align:-2px; padding:0 }
+.pl-cols { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(170px,1fr); gap:8px; overflow-x:auto; padding:10px }
+.pl-col { display:flex; flex-direction:column; gap:6px; min-height:340px; background:var(--bg); border:1px solid var(--line); border-radius:9px; padding:8px }
+.pl-col h3 { margin:0; font-size:12px; text-transform:uppercase; letter-spacing:.05em }
+.pl-col .pl-card { background:var(--card) }
+.pl-col.today { border-color:var(--bad) }
+.pl-col.over { border-color:var(--ok); background:color-mix(in srgb, var(--ok) 9%, var(--bg)) }
+.pl-weeknav { padding:10px 10px 0; margin:0 }
+.pl-hint { padding:0 12px }
+.pl-sheet { position:fixed; top:0; right:0; bottom:0; width:min(430px,100%); overflow:auto; z-index:4; background:var(--card); border-left:1px solid var(--line); box-shadow:0 0 30px rgb(0 0 0 / .25); padding:12px 16px 80px }
+.pl-sheet h3 { overflow-wrap:anywhere; margin:6px 0 2px }
+.pl-field { display:grid; gap:3px; margin:10px 0 }
+.pl-field > span:first-child { display:flex; justify-content:space-between; gap:8px; font-size:12.5px; font-weight:600 }
+.pl-field em { font-style:normal; font-weight:400; color:var(--muted); font-variant-numeric:tabular-nums }
+.pl-field input, .pl-field select, .pl-field textarea { width:100%; background:var(--bg) }
+.pl-field.bad em { color:var(--bad) } .pl-field.bad input, .pl-field.bad textarea { border-color:var(--bad) }
+.pl-field.changed input, .pl-field.changed select, .pl-field.changed textarea { border-color:var(--ok) }
+.pl-checks { list-style:none; padding:0; font-size:13px; overflow-wrap:anywhere } .pl-checks li.ok { color:var(--ok) } .pl-checks li.ko { color:var(--warn) }
+.pl-menu { position:fixed; z-index:6; min-width:240px; max-width:92vw; background:var(--card); border:1px solid var(--line); border-radius:9px; padding:5px; box-shadow:0 6px 20px rgb(0 0 0 / .25) }
+.pl-menu button { display:block; width:100%; text-align:left; border:0 }
+.pl-menu div { padding:4px 10px }
+.pl-ghost { position:fixed; z-index:8; pointer-events:none; background:var(--card); border:1px solid var(--ok); border-radius:8px; padding:5px 9px; font-size:12px }
+.pl-rhythm { border:1px solid var(--line); border-radius:8px; display:flex; gap:4px 12px; flex-wrap:wrap; align-items:center; font-size:13px }
+@media (max-width:850px) { .pl-main { grid-template-columns:minmax(0,1fr) } #pl-tray-list { max-height:30vh } }
+@media (max-width:640px) { nav { flex-wrap:wrap } .pl-stock { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px } .pl-stat { padding:6px 8px; font-size:12px } .pl-stat strong { font-size:14px } }
+.lang { display:inline-flex; gap:2px }
+.lang button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); font-weight:650 }
+/* online (faded, ✓) against scheduled on YouTube (solid, ◷) */
+.pl-ev.pl-st-scheduled { background:color-mix(in srgb, var(--ch) 82%, #000); color:#fff; font-weight:600 }
+.pl-ev.pl-st-published { background:var(--card); border-color:var(--line); border-left:3px solid var(--ch); color:var(--muted) }
+.pl-main-video { border-width:2px; line-height:24px; box-shadow:0 0 0 1px var(--fg) }
+.pl-tag { display:inline-block; font-size:11px; font-weight:600; border-radius:99px; padding:0 8px; border:1px solid var(--line); white-space:nowrap }
+.pl-card .pl-tag { margin-left:6px; vertical-align:1px }
+.pl-tag.pl-st-scheduled { background:var(--accent); border-color:var(--accent); color:var(--bg) }
+.pl-tag.pl-st-published { color:var(--ok); border-color:var(--ok) }
+.pl-tag.pl-st-planned { border-style:dashed }
+.pl-tag.pl-st-problem { color:var(--bad); border-color:var(--bad) }
+.pl-tag.pl-st-hand { color:var(--warn); border-color:var(--warn) }
+.pl-counts { display:flex; gap:6px; flex-wrap:wrap; margin:2px 0 }
+.pl-section { padding:5px 10px; font-size:12px; font-weight:700; background:color-mix(in srgb, var(--ch) 16%, var(--card)); border-left:4px solid var(--ch); border-bottom:1px solid var(--line) }
+button.pl-head { display:block; width:100%; padding:0; border:0; background:none; text-align:left; font-size:12.5px; font-weight:600; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+#pl-tray-list .pl-tag { display:none } /* the column already says it */
+/* the timeline as a tree: channel, then one line per video with its Shorts */
+.pl-row { grid-template-columns:290px minmax(0,1fr) }
+.pl-row.pl-channel { background:color-mix(in srgb, var(--ch) 12%, var(--card)) }
+.pl-row.pl-channel .pl-name { background:color-mix(in srgb, var(--ch) 16%, var(--card)) }
+.pl-channel .pl-lane, .pl-video .pl-lane { height:40px }
+.pl-video .pl-name { padding:3px 8px 3px 24px }
+.pl-video .pl-name small, .pl-video button.pl-head { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.pl-video .pl-ev { top:6px; padding:0 4px; text-overflow:clip }
+.pl-channel button.pl-head { font-size:13px }
+.pl-ev.pl-mini { top:12px; height:16px; padding:0; border-radius:3px }
+.pl-channel button.pl-slot { top:8px; height:24px }
+@media (max-width:640px) { .pl-row { grid-template-columns:150px minmax(0,1fr) } .pl-inner { min-width:900px } }
+
+/* a tick and its words on one line (related.js) */
+.checkline { display: inline-flex; flex-direction: row; align-items: center; gap: .4rem; margin-bottom: .6rem; }
+.actions .checkline { margin-bottom: 0; }

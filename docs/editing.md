@@ -31,6 +31,7 @@ Files: `editkit.py` (timeline, texts, sounds, rendering), `effects.py` (video an
 | `crop` | `(x, y, side)` square in source pixels (default: `default_crop`). It must fit the decoded picture: a 1920x1088 stream flagged as cropped is 1080 high |
 | `reverse` | Played backwards with the "rewind" look |
 | `freeze`, `dur` | Still frame of `s` held `dur` seconds |
+| `plain` | Freeze frame with the colours of the video (no extra contrast or vignette) |
 | `shake_at` | Source time of a camera shake |
 | `mute` | No source sound |
 | `extra` | Any FFmpeg video filter, for example `"hue=s=0"` |
@@ -125,6 +126,21 @@ dict(img=ek.words("not a dolphin", times=[0.0, 0.4, 0.9]), ...)              # t
 ```
 
 The word times are given by hand: there is no automatic transcription.
+
+## Quiz
+
+`quiz.py` (`import quiz`):
+
+```python
+ek.set_fps(25)                                   # the rate of the source, before the Timeline
+dict(img=quiz.countdown(5), y=130, s=s, e=s + 5)
+dict(img=quiz.choices(["45°", "55°", "65°"], correct=1, reveal=2.0), y=1290, s=s, e=e)
+dict(img=quiz.counter(4), y=300, s=s, e=e)     # a number growing by 4 each second
+overlays += quiz.subtitles(SRT, tl, y=1520)      # word by word, from the .srt of the source
+```
+
+The subtitles share the time of each cue between its words according to their length: close to the
+voice, not exact. Frozen, muted and reversed segments have none.
 
 ## render()
 

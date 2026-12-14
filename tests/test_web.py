@@ -138,6 +138,19 @@ def test_dashboard(project):
     assert data["pending"][0]["video_title"] == "Shark"
 
 
+@pytest.mark.parametrize(("rows", "meta", "expected"), [
+    ([{"duration": 25, "ratio": 0.5625}], {}, "short"),
+    ([{"duration": 180, "ratio": None}], {}, "short"),
+    ([{"duration": 181, "ratio": 0.5625}], {}, "long"),
+    ([{"duration": 60, "ratio": 1.7778}], {"description": "#Shorts"}, "long"),  # the figures win
+    ([{}], {"description": "Quiz #shorts"}, "short"),                          # not published yet
+    ([{}], {"youtube": {"description": "#Shorts"}}, "short"),
+    ([{}], {"description": "La le\u00e7on"}, "long"),
+])
+def test_video_format(rows, meta, expected):
+    assert studio.video_format(rows, meta, "Title") == expected
+
+
 def test_dashboard_keeps_unmatched_videos(project):
     state = collect.load_state()
     state["videos"].append({"platform": "youtube", "id": "zz", "title": "Elsewhere", "privacy": "unlisted",
@@ -302,6 +315,7 @@ def test_reports_and_typed_figures_over_http(web):
     for path in ("/performance.js", "/api/reports"):
         assert web(path)[0] == 403
     assert web("/performance.js", SIGNED)[0] == 200
+    assert web("/related.js", SIGNED)[0] == 200
     status, body, _ = web("/api/reports", SIGNED)
     data = json.loads(body)
     assert status == 200 and data["videos"]["youtube:yt1"]["verdict"]["title"] == "Waiting for YouTube Analytics"
@@ -681,3 +695,93 @@ def test_subtitle_tracks_of_a_project(tmp_path):
     meta = {"video": "output/a.mp4", "language": "fr"}
     assert [code for code, _ in subtitle_tracks(tmp_path, meta)] == ["fr", "de", "en"]
     assert subtitle_tracks(tmp_path, {"video": "../a.mp4"}) == [] and subtitle_tracks(tmp_path, {}) == []
+
+
+# ------------------------------------------------------------------- planning
+def test_rows_say_when_they_go_out():
+    at = "2026-12-01T10:00:00Z"
+    assert studio.row_time("youtube", "scheduled", {}, {"publish_at": at}, {}) == at
+    assert studio.row_time("youtube", "private", {}, {"published": at}, {}) is None  # waits for a date
+    assert studio.row_time("youtube", "public", {}, {"published": at}, {}) == at
+    assert studio.row_time("tiktok", "draft", {"uploadedAt": at}, None, {}) == at
+    assert studio.row_time("youtube", "planned", None, None, {"schedule": at}).startswith("2026-12-01T10:00:00")
+    assert studio.row_time("youtube", "none", None, None, {}) is None
+
+
+def test_linked_videos():
+    meta = {"description": "Lesson: https://youtu.be/T80H9zGCwQk\n", "caption": "https://youtu.be/T80H9zGCwQk",
+            "youtube": {"description": "https://www.youtube.com/watch?v=Ocu033U-2hM"}}
+    assert studio.linked_videos(meta) == ["T80H9zGCwQk", "Ocu033U-2hM"]
+
+
+@pytest.fixture
+def channel(project):
+    """(studio, fake YouTube) on the project of one video."""
+    yt = FakeYouTube()
+    return studio.Studio(lambda: yt), yt
+
+
+def test_release_time_is_moved_on_youtube(channel):
+    app, api = channel
+    app.update_video("yt1", {"publish_at": "2099-01-02T18:00:00+01:00"})
+    status = api.calls[-1][1]["body"]["status"]
+    assert (status["privacyStatus"], status["publishAt"]) == ("private", "2099-01-02T17:00:00Z")
+    assert api.calls[-1][1]["part"] == "status"
+
+
+def test_release_time_is_removed(channel):
+    app, api = channel
+    app.update_video("yt1", {"publish_at": ""})
+    assert "publishAt" not in api.calls[-1][1]["body"]["status"]
+
+
+@pytest.mark.parametrize("value, message", [("2020-01-01T10:00:00Z", "past"), ("2099-01-01T10:00", "time zone")])
+def test_release_time_refused(channel, value, message):
+    app, api = channel
+    with pytest.raises(PublishError, match=message):
+        app.update_video("yt1", {"publish_at": value})
+    assert not api.calls
+
+
+def test_only_a_private_video_is_scheduled(channel):
+    app, api = channel
+    with pytest.raises(PublishError, match="private"):
+        app.update_video("yt1", {"privacy": "public", "publish_at": "2099-01-01T10:00:00Z"})
+    assert not api.calls
+
+
+def test_tags_are_sent_with_the_rest_of_the_snippet(channel):
+    app, api = channel
+    app.update_video("yt1", {"tags": "a, b c"})
+    snippet = api.calls[-1][1]["body"]["snippet"]
+    assert snippet["tags"] == ["a", "b c"] and snippet["title"] == "Old"
+
+
+def test_a_change_made_in_studio_is_not_overwritten_silently(channel):
+    app, api = channel
+    changes = {"title": "Mine", "expected": {"title": "What the page showed"}}
+    with pytest.raises(studio.NeedsConfirmation, match="title"):
+        app.update_video("yt1", changes)
+    assert not api.calls
+    app.update_video("yt1", changes | {"overwrite": True})
+    assert api.calls[-1][1]["body"]["snippet"]["title"] == "Mine"
+
+
+def test_same_release_time_written_differently_is_not_a_change(channel):
+    app, api = channel
+    app.update_video("yt1", {"title": "New", "expected": {"publish_at": "2026-12-01T11:00:00+01:00"}})
+    assert api.calls
+
+
+def test_update_project_writes_where_the_platform_reads(channel):
+    app, _ = channel
+    folder = "2026-11-28_shark"
+    path = collect.ROOT / "videos" / folder / "publish.json"
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(meta | {"tiktok": {"mode": "inbox", "caption": "Own"}}), encoding="utf-8")
+    app.update_project(folder, {"platform": "tiktok", "caption": "New own"})
+    app.update_project(folder, {"platform": "youtube", "tags": "x, y", "title": "Common"})
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["tiktok"]["caption"] == "New own" and saved["caption"] == "Be a hero"
+    assert saved["tags"] == ["x", "y"] and saved["title"] == "Common"
+    assert app.project(folder)["edit"]["tiktok"]["caption"] == "New own"
