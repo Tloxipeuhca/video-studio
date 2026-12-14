@@ -103,14 +103,15 @@ def _save_token(data: dict, account: str, previous: dict | None = None) -> dict:
     return tok
 
 
-def authorize(account: str | None = None, replace: bool = False) -> dict:
+def authorize(account: str | None = None, replace: bool = False,
+              ports: list[int] | None = None) -> dict:
     account = accounts.resolve(P, account)
     before = load_secret(TOKEN_NAME, required=False, account=account)
     app = load_secret(APP_NAME)
     verifier = pysecrets.token_urlsafe(64)[:96]
     challenge = hashlib.sha256(verifier.encode()).hexdigest()  # TikTok desktop: SHA256 as hex
     state = pysecrets.token_urlsafe(16)
-    port = free_port(REDIRECT_PORTS, P)
+    port = free_port(ports or REDIRECT_PORTS, P)
     redirect_uri = f"http://{LOOPBACK}:{port}/callback/"
     url = AUTH_URL + "?" + urllib.parse.urlencode({
         "client_key": app["client_key"], "response_type": "code", "scope": SCOPES,
@@ -361,6 +362,8 @@ def main() -> None:
     ap.add_argument("--account", help="account to use; default: VS_DEFAULT_ACCOUNT_TIKTOK or default")
     ap.add_argument("--replace-account", action="store_true",
                     help="with --auth-only: let this name point to another TikTok account")
+    ap.add_argument("--ports", type=int, nargs="+", choices=REDIRECT_PORTS,
+                    help="with --auth-only: redirect ports to choose from")
     ap.add_argument("--creator-info", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true")
@@ -368,7 +371,7 @@ def main() -> None:
     a = ap.parse_args()
     try:
         if a.auth_only:
-            authorize(a.account, replace=a.replace_account)
+            authorize(a.account, replace=a.replace_account, ports=a.ports)
             return
         if a.creator_info:
             log(P, json.dumps(api("post/publish/creator_info/query/", account=a.account), indent=2, ensure_ascii=False))

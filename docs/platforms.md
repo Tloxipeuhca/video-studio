@@ -123,5 +123,5 @@ API version error: set `IG_GRAPH_VERSION` (default `v23.0`).
 | TikTok: `redirect_uri` rejected | Different address in Login Kit | Enter exactly `http://127.0.0.1:*/callback/` |
 | TikTok: no free port | Ports 47821 to 47825 all taken | Close the conflicting application, or change `REDIRECT_PORTS` in `tiktok.py` |
 | Instagram: permission error | Missing permission or non-professional account | Check the app and the account type, generate a new token |
-| Server: authorization page unreachable | Tunnel not open, or port taken on the PC | Use `auth_tunnel.ps1` (not `--auth-only` directly); the port printed by the server must be in the tunnel range |
+| Server: authorization page unreachable | Tunnel not open, or port taken on the PC | Use `auth_tunnel.ps1` (not `--auth-only` directly): it leaves out the ports used on the PC and tells the server which ones it forwards |
 | Server: `Secret not found` | Entry missing from gopass, or wrong prefix | `selftest.py` on the server; check `VS_GOPASS_PREFIX` in `.env` |

@@ -62,10 +62,13 @@ def _channel_of(creds) -> tuple[str, str]:
     return items[0]["id"], items[0]["snippet"]["title"]
 
 
-def get_credentials(authorize: bool = False, account: str | None = None, replace: bool = False):
+def get_credentials(authorize: bool = False, account: str | None = None, replace: bool = False,
+                    ports: list[int] | None = None):
     """Valid credentials of the account (the default one if None), refreshed if needed.
 
     replace: authorizing may swap the channel recorded for this account (otherwise refused).
+
+    ports: redirect ports to choose from (those the SSH tunnel forwards); default: AUTH_PORTS.
 
     authorize=True (--auth-only) allows waiting for a new authorization on a server without a
     display; otherwise such a run would hang forever, holding the publishing lock.
@@ -105,7 +108,7 @@ def get_credentials(authorize: bool = False, account: str | None = None, replace
                            f"tools\\deploy\\auth_tunnel.ps1 youtube -Account {account} on the PC.")
     flow = InstalledAppFlow.from_client_config(client_config(), SCOPES + [ANALYTICS_SCOPE])
     setup_auth_browser()
-    port = free_port(AUTH_PORTS, P)
+    port = free_port(ports or AUTH_PORTS, P)
     if headless():
         log(P, f"Server without a display: open the address below on the PC, through the SSH tunnel "
                f"of port {port} (tools\\deploy\\auth_tunnel.ps1).")
@@ -235,12 +238,15 @@ def main() -> None:
     ap.add_argument("--account", help="account (channel) to use; default: VS_DEFAULT_ACCOUNT_YOUTUBE or default")
     ap.add_argument("--replace-channel", action="store_true",
                     help="with --auth-only: let the account point to another channel")
+    ap.add_argument("--ports", type=int, nargs="+", choices=AUTH_PORTS,
+                    help="with --auth-only: redirect ports to choose from")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
     try:
         if a.auth_only:
-            get_credentials(authorize=True, account=a.account, replace=a.replace_channel)
+            get_credentials(authorize=True, account=a.account, replace=a.replace_channel,
+                            ports=a.ports)
             log(P, "Authorization OK.")
             return
         if not a.video:
