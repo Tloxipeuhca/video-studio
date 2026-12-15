@@ -785,3 +785,13 @@ def test_update_project_writes_where_the_platform_reads(channel):
     assert saved["tiktok"]["caption"] == "New own" and saved["caption"] == "Be a hero"
     assert saved["tags"] == ["x", "y"] and saved["title"] == "Common"
     assert app.project(folder)["edit"]["tiktok"]["caption"] == "New own"
+
+
+def test_each_page_has_its_address_and_quota_is_served(web):
+    for path in ("/videos", "/planning", "/comments", "/next", "/related"):
+        status, body, _ = web(path + "?youtube=yt1", SIGNED)
+        assert status == 200 and "app.js" in body, path
+    assert web("/planning", None)[0] == 403  # the same sign-in as the home page
+    status, body, _ = web("/api/quota", SIGNED)
+    quota = json.loads(body)
+    assert status == 200 and quota["limit"] == 10000 and "resets_at" in quota

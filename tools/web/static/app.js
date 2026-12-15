@@ -14,6 +14,7 @@ function el(tag, attrs = {}, ...children) {
     if (value === null || value === undefined || value === false) continue;
     if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
     else if (key === "class") node.className = value;
+    else if (key === "style") node.style.cssText = value; // set by script: the page policy refuses a style attribute written in the markup
     else if (key === "value") node.value = value;
     else node.setAttribute(key, value === true ? "" : ["title", "placeholder", "aria-label", "alt"].includes(key) ? translate(value) : value);
   }
@@ -769,13 +770,54 @@ function selection() {
   return list;
 }
 
+// A lesson with its Shorts folded under it (the Shorts whose text sends to the lesson): the lesson shows its own
+// figures, and the total of its Shorts in grey. A Short whose lesson is not in the list stays on its own.
+const openGroups = new Set(); // YouTube id of the lessons unfolded
+const groupSetting = () => { try { return localStorage.getItem("vs-group") !== "0"; } catch { return true; } };
+const sumOf = (items, key) => items.reduce((t, i) => t + i.rows.reduce((u, r) => u + (r[key] || 0), 0), 0);
+
+function groupedCards(list) {
+  const lessonOf = (item) => item.video.format === "short" ? item.video.links?.[0] : null;
+  const lessons = new Map(list.filter((i) => i.video.format !== "short" && i.video.youtube_id).map((i) => [i.video.youtube_id, i]));
+  const kids = new Map();
+  for (const item of list) {
+    const id = lessonOf(item);
+    if (id && lessons.has(id)) kids.set(id, [...(kids.get(id) || []), item]);
+  }
+  const cards = [];
+  for (const item of list) {
+    const id = lessonOf(item);
+    if (id && lessons.has(id)) continue; // shown under its lesson
+    const shorts = item.video.youtube_id ? kids.get(item.video.youtube_id) : null;
+    if (!shorts) { cards.push(videoCard(item)); continue; }
+    const key = item.video.youtube_id;
+    const sum = (k) => num(sumOf(shorts, k));
+    const details = el("details", { class: "shorts", open: openGroups.has(key) || undefined,
+      ontoggle: (e) => { if (e.target.open) openGroups.add(key); else openGroups.delete(key); } },
+      el("summary", {}, `${shorts.length} Shorts`,
+        el("span", { class: "muted" }, ` · ${sum("views")} ${translate("views")} · ${sum("likes")} ${translate("likes")} ${translate("(Shorts together)")}`)),
+      shorts.map(videoCard));
+    const card = videoCard(item);
+    card.append(details);
+    cards.push(card);
+  }
+  return cards;
+}
+
 function renderList() {
   if (!data) return;
   const list = selection();
   const notice = watch && !watch.available ? el("div", { class: "note" }, watch.reason) : null;
   const empty = data.videos.length ? "No video matches these filters." : "No video yet.";
-  $("list").replaceChildren(...[notice].filter(Boolean),
-    ...(list.length ? list.map(videoCard) : [el("p", { class: "muted" }, empty)]));
+  if (tblView() === "table") {
+    // the filters of the columns replace the filter bar: every video of the channels shown goes to the table
+    renderTable(data.videos.map((video) => ({ video, rows: video.platforms })));
+    $("list").querySelector(".note")?.remove();
+    if (notice) $("list").prepend(notice);
+  } else {
+    $("list").replaceChildren(...[notice].filter(Boolean),
+      ...(list.length ? ($("f-group").checked ? groupedCards(list) : list.map(videoCard)) : [el("p", { class: "muted" }, empty)]));
+  }
   $("f-count").textContent = translate(list.length === data.videos.length ? `${list.length} video(s)` : `${list.length} of ${data.videos.length}`);
   $("f-count").classList.toggle("all", list.length === data.videos.length);
   // after the details of the new lines have taken over: close those whose line is gone
@@ -806,6 +848,8 @@ function saveFilters() {
 // the filters are in the address too (f-status -> status, the search -> q): a reload keeps them and
 // the link shows the same list to someone else; a default value is left out
 function writeFilterUrl() {
+  const page = tabOfPath(window.location.pathname);
+  if (page && page !== "videos") return; // the other pages have no list filters in their address
   const url = new URL(window.location.href);
   const put = (key, value) => { if (value) url.searchParams.set(key, value); else url.searchParams.delete(key); };
   for (const [id, fallback] of Object.entries(FILTERS)) {
@@ -844,6 +888,18 @@ async function copy(text, what = "Caption") {
   toast(`${what} copied.`);
 }
 
+// the next publications, as in the model: date, channel and title, with a link to the planning
+function upcomingCard() {
+  const soon = (data.videos || []).flatMap((v) => v.platforms.filter((p) => p.state === "scheduled" && p.at).map((p) => ({ v, p })))
+    .sort((a, b) => String(a.p.at).localeCompare(String(b.p.at))).slice(0, 4);
+  return el("div", { class: "tile upcoming" },
+    el("div", { class: "uphead" }, el("strong", {}, "Next releases"),
+      el("a", { href: "/planning", onclick: (e) => { e.preventDefault(); showTab("planning"); renderPlanner(); } }, "Open the planning")),
+    soon.length ? soon.map(({ v, p }) => el("div", { class: "uprow" }, el("span", { class: "muted when" }, when(p.at)),
+      el("b", { class: "lang" }, p.account || NAMES[p.platform]), el("span", {}, p.title || v.title)))
+      : el("div", { class: "muted" }, "Nothing scheduled."));
+}
+
 function render() {
   $("updated").textContent = translate(data.collected_at ? `Counters of ${when(data.collected_at)}` : "No collection yet");
   $("errors").replaceChildren(...data.errors.map((e) => el("div", { class: "warn" }, e)));
@@ -871,15 +927,16 @@ function render() {
     const broken = data.broken.has(`${platform}:${account}`);
     const state = broken ? "authorization to renew" : "authorization OK";
     // the colour of the title tells the platform, its tooltip names it
-    tiles.push(el("div", { class: `tile channel ${broken ? "broken" : "healthy"}` },
+    tiles.push(el("div", { class: `tile channel ${broken ? "broken" : comments?.todo ? "todo" : "healthy"}`, onclick: () => tableFilterChannel(platform, account) },
       el("div", { class: `chantitle plat ${platform}`, title: `${NAMES[platform]} · ${account} · ${state}` }, manyOf(platform) ? account : NAMES[platform]),
       el("div", { class: "figures" }, figures)));
   }
   if (!channels().length) tiles.push(el("p", { class: "muted" }, "No channel ticked: open the Channels list."));
   if (tip && !tiles.some((t) => t.classList.contains("detailed"))) hideTip();
-  $("tiles").replaceChildren(...tiles);
+  $("tiles").replaceChildren(...tiles, upcomingCard());
   renderList();
   $("pending-count").textContent = data.pending.length;
+  $("pending-count").hidden = !data.pending.length;
   // do not rebuild the list while a reply is being typed there
   if (!$("pending").contains(document.activeElement)) renderPending();
   renderPlanner();
@@ -994,22 +1051,24 @@ async function reloadComments() {
   if (!current) return;
   const result = await api(`/api/youtube/videos/${encodeURIComponent(current.videoId)}/comments`, undefined, { youtube: current.account });
   if (openComments !== current) return; // the dialog moved on while loading
+  const target = current.into || $("dbody"); // in the panel of the table, or in the dialog
   const content = [
-    el("div", { class: "actions" }, el("button", { type: "button", onclick: (e) => guard(e.currentTarget, reloadComments) }, "Reload"),
+    current.into ? null : el("div", { class: "actions" }, el("button", { type: "button", onclick: (e) => guard(e.currentTarget, reloadComments) }, "Reload"),
       el("span", { class: "muted" }, `${result.threads.length} thread(s), read at ${new Date().toLocaleTimeString(LOCALE)}`),
       link(`https://www.youtube.com/watch?v=${encodeURIComponent(current.videoId)}`, "Open on YouTube")),
     ...result.threads.map(threadBlock),
   ];
   if (!result.threads.length) content.push(el("p", { class: "muted" }, "No comment on this video."));
   if (result.truncated) content.push(el("p", { class: "muted" }, "Only the 1000 latest threads are shown."));
-  $("dbody").replaceChildren(...content);
+  target.replaceChildren(...content.filter(Boolean));
   await load("cached"); // pending counters
 }
 
 function openDialog(title, ...content) {
   playing = null; // back to the normal size
   perf = null;
-  $("dialog").classList.remove("playerbox", "perfbox");
+  $("dialog").classList.remove("playerbox", "perfbox", "infobox");
+  if ($("dialog").dataset.next) { $("dialog").classList.add($("dialog").dataset.next); delete $("dialog").dataset.next; } // set by the caller for this opening only
   $("dialog").style.width = "";
   $("dtitle").textContent = translate(title);
   $("dbody").replaceChildren(...content.filter(Boolean));
@@ -1187,8 +1246,8 @@ function compareTexts(p, youtube) {
   };
 }
 
-function infoField(label, text, buttons, content = raw(text)) {
-  return el("div", { class: "infofield" },
+function infoField(label, text, buttons, content = raw(text), grow = false) {
+  return el("div", { class: grow ? "infofield grow" : "infofield" },
     el("div", { class: "infohead" }, el("strong", {}, label),
       el("span", { class: "actions" }, buttons.map(([name, value, what]) => el("button",
         { type: "button", disabled: !value, onclick: (e) => guard(e.currentTarget, () => copy(value, what)) }, name)))),
@@ -1199,17 +1258,17 @@ function platformInfo(p, youtube) {
   if (p === youtube) {
     return [
       infoField("Title", p.title, [["Copy", p.title, "Title"]]),
-      infoField("Description", p.text, [["Copy", p.text, "Description"]]),
+      infoField("Description", p.text, [["Copy", p.text, "Description"]], undefined, true), // the one that scrolls
       infoField("Tags", p.tags.join(", "), [["Copy", p.tags.join(", "), "Tags"]]),
     ];
   }
   const name = NAMES[p.platform];
-  const box = el("div", {});
+  const box = el("div", { class: "grow" });
   const draw = (highlight) => {
     const result = highlight ? compareTexts(p, youtube) : null;
     box.replaceChildren(...[
       infoField("Caption", p.text, [["Copy", p.text, `${name} caption`], ["Text only", p.body, "Text"],
-        ["Hashtags only", p.hashtags.join(" "), "Hashtags"]], result ? result.marked.map((x) => (typeof x === "string" ? raw(x) : x)) : raw(p.text)),
+        ["Hashtags only", p.hashtags.join(" "), "Hashtags"]], result ? result.marked.map((x) => (typeof x === "string" ? raw(x) : x)) : raw(p.text), true),
       p.dropped.length ? el("div", { class: "muted" }, `${p.dropped.join(" ")} left out: 5 hashtags at most.`) : null,
       result?.missing.length ? el("div", { class: "muted" }, `On YouTube but not here: ${result.missing.join("   ")}`) : null,
     ].filter(Boolean));
@@ -1229,12 +1288,12 @@ function quizInfo(quiz) {
     el("span", {}, ...before, raw(text)),
     el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => copy(text, what)) }, "Copy"));
   return [
-    ...quiz.questions.map((q, i) => el("div", { class: "infofield" },
+    el("div", { class: "scrollarea" }, ...quiz.questions.map((q, i) => el("div", { class: "infofield" },
       el("div", { class: "infohead" }, el("strong", {}, `Question ${i + 1} · ${q.at}`),
         el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => copy(q.at, "Duration")) }, "Copy duration")),
       el("div", { class: "infotext" }, line(q.question, `Question ${i + 1}`),
         q.answers.map((a) => line(a.text, "Answer", el("span", { class: a.right ? "quizright" : "quizwrong" },
-          a.right ? "✓ " : "○ ")))))),
+          a.right ? "✓ " : "○ "))))))),
     quiz.comment ? infoField("Comment to pin", quiz.comment, [["Copy", quiz.comment, "Comment"]]) : null,
   ].filter(Boolean);
 }
@@ -1262,7 +1321,12 @@ async function showInfo(folder, first) {
   const p = await api(`/api/projects/${encodeURIComponent(folder)}`);
   openComments = null;
   const panel = el("div", { role: "tabpanel" });
-  const tabs = p.platforms.map((platform) => {
+  // a platform the video is not on has no tab: TikTok only when the video is there (YouTube always comes first)
+  const there = (platform) => platform.platform !== "tiktok"
+    || (data?.videos || []).some((v) => v.folder === folder && v.platforms.some((r) => r.platform === "tiktok" && r.id));
+  const shown = p.platforms.filter(there);
+  if (!shown.length) shown.push(p.platforms[0]);
+  const tabs = shown.map((platform) => {
     const [state, label] = comparison(platform);
     return el("button", { type: "button", role: "tab", class: platform.platform, onclick: () => select(platform) },
       el("strong", {}, NAMES[platform.platform]), el("small", { class: state }, label));
@@ -1278,13 +1342,14 @@ async function showInfo(folder, first) {
     : null;
   if (subTab) tabs.push(subTab);
   const select = (chosen) => {   // a platform, "quiz" or "subtitles"
-    const on = chosen === "quiz" ? quizTab : chosen === "subtitles" ? subTab : tabs[p.platforms.indexOf(chosen)];
+    const on = chosen === "quiz" ? quizTab : chosen === "subtitles" ? subTab : tabs[shown.indexOf(chosen)];
     tabs.forEach((tab) => tab.setAttribute("aria-selected", String(tab === on)));
     panel.replaceChildren(...(chosen === "quiz" ? quizInfo(p.quiz)
-      : chosen === "subtitles" ? subtitleInfo(p.subtitles) : [...platformInfo(chosen, p.platforms[0]),
+      : chosen === "subtitles" ? subtitleInfo(p.subtitles) : [...platformInfo(chosen, shown[0]),
         ...(chosen.platform === "youtube" ? relatedInfo(folder) : [])]));
   };
-  select(first === "quiz" && quizTab ? "quiz" : first === "subtitles" && subTab ? "subtitles" : p.platforms[0]);
+  select(first === "quiz" && quizTab ? "quiz" : first === "subtitles" && subTab ? "subtitles" : shown[0]);
+  $("dialog").dataset.next = "infobox";
   openDialog(`Video info — ${folder}`,
     el("div", { class: "infotabs", role: "tablist", "aria-label": "Platforms" }, tabs),
     panel,
@@ -1353,17 +1418,73 @@ async function showVersion() {
   ].join(" · "));
 }
 
+// ----------------------------------------------------------------------- YouTube quota
+// units used today (an estimate: every call of this project is counted, see tools/publish/quota.py)
+const QUOTA_USES = { "videos.list": "Reading the videos", "videos.update": "Changing titles, texts and times", "commentThreads.list": "Reading the comments",
+  "comments.insert": "Answering comments", "channels.list": "Reading the channels", "captions.insert": "Sending subtitles", "captions.list": "Reading the subtitles",
+  "thumbnails.set": "Thumbnails", "playlistItems.list": "Reading the playlists", "search.list": "Searching" };
+async function loadQuota() {
+  const q = await api("/api/quota");
+  const resetAt = new Date(q.resets_at);
+  const reset = resetAt.toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
+  const box = $("quota");
+  box.hidden = false;
+  const out = q.exhausted || q.left <= 0;
+  box.classList.toggle("out", out);
+  box.classList.toggle("low", !out && q.left < q.limit * 0.2);
+  $("quota-text").textContent = out ? translate("YouTube quota used up") : `${num(q.left)} ${translate("units available")}`;
+  $("quota-reset").textContent = `${translate("reset")} ${reset}`;
+  $("quota-fill").style.width = `${Math.max(0, Math.min(100, (q.left / q.limit) * 100))}%`;
+  const minutes = Math.max(0, Math.round((resetAt - Date.now()) / 60000));
+  const rows = q.main.map(([m, n]) => el("div", { class: "qrow" }, el("span", {}, translate(QUOTA_USES[m.replace("youtube.", "")] || m.replace("youtube.", ""))), el("span", {}, num(n))));
+  $("quota-panel").replaceChildren(
+    el("div", { class: "qrow head" }, el("strong", {}, "YouTube quota of the day (estimated by video-studio)"),
+      el("span", { class: "muted" }, `${translate("starts again in")} ${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")}`)),
+    ...rows,
+    el("div", { class: "qrow foot" }, el("span", {}, "Video uploads (separate counter)"), el("span", {}, "—")));
+}
+$("quota-btn").addEventListener("click", () => {
+  const open = $("quota-panel").hidden;
+  $("quota-panel").hidden = !open;
+  $("quota-btn").setAttribute("aria-expanded", String(open));
+});
+setInterval(() => { if (!document.hidden) loadQuota().catch(() => {}); }, 60000);
+
 // ----------------------------------------------------------------------- start
-function showTab(name) {
+const PAGE_TITLES = { videos: "Videos", pending: "Comments", next: "Next video", planning: "Planning", related: "Related videos" };
+const TAB_PATH = { videos: "/videos", pending: "/comments", next: "/next", planning: "/planning", related: "/related" };
+const tabOfPath = (path) => Object.keys(TAB_PATH).find((t) => TAB_PATH[t] === path.replace(/\/+$/, ""));
+function showTab(name, { push = true } = {}) {
   for (const tab of ["videos", "pending", "next", "planning", "related"]) {
     $(tab).hidden = tab !== name;
     $(`tab-${tab}`).classList.toggle("active", tab === name);
   }
   document.body.classList.toggle("planning", name === "planning"); // full width, no tiles (style.css)
+  $("page-title").textContent = translate(PAGE_TITLES[name]);
   if (name !== "planning") closeSheet();
-  // the address opens the tab again (bookmark)
-  window.history.replaceState(null, "", name === "planning" ? "#planning" : window.location.pathname + window.location.search);
+  // each page has its own address (/planning?youtube=Channel): bookmark, back button, link to share
+  const url = new URL(window.location.href);
+  url.hash = "";
+  const here = tabOfPath(url.pathname);
+  if (here && here !== name) {
+    for (const key of [...url.searchParams.keys()]) if (!PLATFORMS.includes(key)) url.searchParams.delete(key); // filters belong to the list
+  }
+  url.pathname = TAB_PATH[name];
+  try {
+    if (push && url.href !== window.location.href && here !== name) window.history.pushState({ tab: name }, "", url);
+    else window.history.replaceState({ tab: name }, "", url);
+  } catch { /* too many changes at once */ }
+  if (name === "videos") writeFilterUrl();
+  document.dispatchEvent(new CustomEvent("tabshown", { detail: name }));
 }
+// back / forward between the pages
+window.addEventListener("popstate", () => {
+  const name = tabOfPath(window.location.pathname) || "videos";
+  showTab(name, { push: false });
+  if (name === "planning") renderPlanner();
+  if (name === "next") { renderNext(); guard(null, loadReports); }
+  if (name === "related") renderRelated();
+});
 $("tab-videos").addEventListener("click", () => showTab("videos"));
 $("tab-pending").addEventListener("click", () => { showTab("pending"); guard(null, () => load("auto")); });
 $("tab-next").addEventListener("click", () => { showTab("next"); renderNext(); guard(null, loadReports); });
@@ -1393,6 +1514,11 @@ let saved = addressFilters();
 if (!saved) try { saved = JSON.parse(localStorage.getItem("vs-filters")); } catch { /* no storage */ }
 applyFilters(saved);
 for (const id of Object.keys(FILTERS)) $(id).addEventListener("change", () => { saveFilters(); renderList(); });
+$("f-group").checked = groupSetting();
+$("f-group").addEventListener("change", () => {
+  try { localStorage.setItem("vs-group", $("f-group").checked ? "1" : "0"); } catch { /* private window */ }
+  renderList();
+});
 $("f-channel").addEventListener("change", () => { writeFilterUrl(); renderList(); });
 $("f-text").addEventListener("input", () => { writeFilterUrl(); renderList(); });
 $("f-toggle").addEventListener("click", () => {
@@ -1429,6 +1555,13 @@ function start() {
 }
 
 initPlanner();
-if (window.location.hash === "#planning") { showTab("planning"); renderPlanner(); }
+{ // the first page: from the address (/planning), or an old link (#planning, or the bare address)
+  const first = window.location.hash === "#planning" ? "planning" : tabOfPath(window.location.pathname) || "videos";
+  showTab(first, { push: false });
+  if (first === "planning") renderPlanner();
+  if (first === "next") renderNext();
+  if (first === "related") renderRelated();
+}
 guard(null, showVersion);
+loadQuota().catch(() => {});
 guard(null, initAccounts).then(start);

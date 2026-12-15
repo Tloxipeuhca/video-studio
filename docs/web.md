@@ -34,6 +34,20 @@ Home network ─► local DNS ─────► Traefik ── private ranges �
 | View, copy, download or edit `publish.json`; view `published.json` | yes | yes |
 | Plan the publications (**Planning** tab): move, schedule, edit, one or several at once | yes | only videos not sent yet |
 
+## Pages, table and YouTube quota
+
+- Each page has its own address: `/videos`, `/comments`, `/next`, `/planning`, `/related` (then `?youtube=Channel`
+  for the channel). `server.py` serves the same page for all of them (`PAGES`); the back button moves between them.
+- **Table** (default) or **Cards** (button above the list). In the table a lesson has its Shorts folded under it
+  (its own figures, the total of its Shorts in grey). Every column has a menu: sort and filter. Text: contains, does not
+  contain, equal, starts/ends with, regular expression (case option), empty; numbers: greater/less than (or equal),
+  equal, between, empty; date: after, before, on, between; lists (channel, state): values to keep. Two conditions can be
+  joined with AND / OR. The active filters are chips above the table. A click on a line shows the video on the right
+  (preview with full screen, stats, comments, edit); `?video=<folder>` keeps the choice in the address.
+- **YouTube quota**: the header shows the units left today and when the counter starts again (midnight Pacific time,
+  09:00 in Paris in winter). It is an estimate: `tools/publish/quota.py` adds up the cost of every call of this
+  project in `stats/youtube_quota.jsonl`; a refusal for quota sets the day to "used up".
+
 ## Planning tab
 
 Every publication of the channels ticked, on a timeline (rows by channel or by video), on a board by

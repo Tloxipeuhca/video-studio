@@ -73,6 +73,7 @@ function renderRelated() {
   const left = all.filter((s) => !done.has(s.row.id));
   const shown = relatedShowDone ? all : left;
   $("related-count").textContent = left.length;
+  $("related-count").hidden = !left.length;
   $("related").replaceChildren(
     el("p", { class: "note" }, "In YouTube Studio, open the Short, choose the lesson in \"Related video\" and save, then tick it here. The YouTube API cannot do it."),
     el("label", { class: "checkline" }, el("input", { type: "checkbox", checked: relatedShowDone,

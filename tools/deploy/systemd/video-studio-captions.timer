@@ -1,0 +1,11 @@
+[Unit]
+Description=video-studio: queued subtitles, one hour before the YouTube quota starts again
+
+[Timer]
+# the quota starts again at midnight Pacific time: what the day has left is used. Not Persistent:
+# a run caught up later would spend the quota of the new day
+OnCalendar=*-*-* 23:00:00 America/Los_Angeles
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

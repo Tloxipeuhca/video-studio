@@ -564,8 +564,8 @@ class Studio:
         """A new service per call (httplib2 is not thread-safe), with credentials kept in memory."""
         if self._factory:
             return self._factory()
-        from googleapiclient.discovery import build
-        return build("youtube", "v3", credentials=self._creds(), cache_discovery=False)
+        import quota
+        return quota.build("youtube", "v3", self._creds(), self.account("youtube"))
 
     def _creds(self, permission: str | None = None):
         """Credentials of the YouTube account in use, in memory; reloaded when expired, or when they

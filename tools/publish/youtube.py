@@ -54,8 +54,8 @@ def _token_data(creds, previous: dict | None) -> dict:
 
 def _channel_of(creds) -> tuple[str, str]:
     """(id, title) of the channel the credentials give access to."""
-    from googleapiclient.discovery import build
-    svc = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    import quota
+    svc = quota.build("youtube", "v3", creds)
     items = svc.channels().list(part="id,snippet", mine=True).execute().get("items") or []
     if not items:
         raise PublishError("This Google account has no YouTube channel.")
@@ -135,8 +135,8 @@ def get_credentials(authorize: bool = False, account: str | None = None, replace
 
 
 def service(account: str | None = None):
-    from googleapiclient.discovery import build
-    return build("youtube", "v3", credentials=get_credentials(account=account), cache_discovery=False)
+    import quota
+    return quota.build("youtube", "v3", get_credentials(account=account), account)
 
 
 def _check_channel(svc, account: str) -> None:

@@ -180,3 +180,10 @@ statistics use it to name the segment where viewers leave. Give segments names t
 
 `python -m pytest tests/test_montage.py` renders a short synthetic video with every effect.
 `--keep-graph` after an editing script keeps the FFmpeg filter graph next to the output.
+
+## Shorts: hook first, loop without a cut (standard of 2026-12-15)
+
+The figure and the stake are on screen from frame 0, the last frame is the first frame (the Short loops without
+anyone noticing), and the end opens a question the full lesson answers. Model and helpers:
+`tools/montage/lesson_shorts/lesson_shorts.py` (`angle_v2`, `fixed`, `triangle_angle`).
+Rules, checks and publication: skill `creer-short` of the creation-studio project.

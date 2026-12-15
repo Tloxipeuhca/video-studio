@@ -1,0 +1,11 @@
+[Unit]
+Description=video-studio: send the queued subtitle translations
+After=network-online.target
+
+[Service]
+Type=oneshot
+# @VS_SERVER_DIR@ is replaced at install time by deploy_linux.ps1 -InstallTimer (value from .env)
+WorkingDirectory=@VS_SERVER_DIR@
+ExecStart=@VS_SERVER_DIR@/.venv/bin/python tools/publish/captions.py --pending
+TimeoutStartSec=30min
+Nice=10

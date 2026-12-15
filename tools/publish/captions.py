@@ -1,11 +1,15 @@
 """Adds the subtitle files of a video already on YouTube.
 
-    python tools/publish/captions.py videos/<folder> [--dry-run] [--replace]
+    python tools/publish/captions.py videos/<folder> [--dry-run] [--all] [--replace]
+    python tools/publish/captions.py --pending      (nightly timer: the queued translations)
 
 Read in output/: <video>.srt (language of publish.json) and <video>.<lang>.srt (translations: en, de,
 es, zh, hi...). A translation whose times differ from the main file belongs to another cut of the film:
 it is refused. A track already on YouTube is left as it is, unless --replace.
-Each upload costs 400 units of the daily YouTube quota (10 000 by default).
+Each upload costs 400 units of the daily YouTube quota (10 000 by default), so only the language of
+publish.json, French and English are sent at once. The other translations wait in
+videos/<folder>/captions_queue.json: a timer sends them shortly before the quota starts again, with
+what the day has left. --all sends everything at once, and so does --replace.
 """
 from __future__ import annotations
 
@@ -15,10 +19,12 @@ from pathlib import Path
 
 import accounts
 import youtube
-from common import PublishError, die, load_meta, log, published_entry, video_for
+from common import ROOT, PublishError, die, load_meta, log, published_entry, read_json, video_for, write_json
 
 P = "captions"
 YOUTUBE_CODES = {"zh": "zh-Hans"}
+SENT_AT_ONCE = ("fr", "en")  # besides the language of the video
+QUEUE = "captions_queue.json"  # {account: [languages still to send]}, beside publish.json
 
 
 def times(path: Path) -> list[str]:
@@ -42,8 +48,24 @@ def subtitle_files(video: Path, language: str) -> tuple[list[tuple[str, Path]], 
     return found, refused
 
 
-def send(video: Path, account: str, *, dry_run: bool, replace: bool) -> int:
-    """Number of translations refused."""
+def queued(folder: Path, account: str) -> list[str]:
+    return (read_json(folder / QUEUE, {}) or {}).get(account, [])
+
+
+def set_queue(folder: Path, account: str, languages: list[str]) -> None:
+    path = folder / QUEUE
+    data = read_json(path, {}) or {}
+    data[account] = languages
+    data = {name: left for name, left in data.items() if left}
+    if data:
+        write_json(path, data)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def send(video: Path, account: str, *, dry_run: bool = False, replace: bool = False,
+         everything: bool = False) -> int:
+    """Sends the tracks due now, queues the others. Returns the number of translations refused."""
     meta = load_meta(video)
     entry = published_entry(video, "youtube", account)
     if not entry or not entry.get("id"):
@@ -55,6 +77,11 @@ def send(video: Path, account: str, *, dry_run: bool, replace: bool) -> int:
     youtube._check_channel(svc, account)
     listed = svc.captions().list(part="snippet", videoId=entry["id"]).execute().get("items") or []
     there = {c["snippet"]["language"]: c["id"] for c in listed if c["snippet"]["trackKind"] == "standard"}
+    at_once = {meta.get("language", "fr"), *SENT_AT_ONCE}
+    # noted before sending: what a failure (quota reached) leaves behind goes out with the queue
+    missing = [language for language, _ in found if language not in there]
+    if not dry_run:
+        set_queue(video.parent.parent, account, missing)
 
     from googleapiclient.errors import HttpError
     from googleapiclient.http import MediaFileUpload
@@ -63,6 +90,9 @@ def send(video: Path, account: str, *, dry_run: bool, replace: bool) -> int:
             log(P, f"{language}: already there, kept.")
             continue
         verb = "replace" if language in there else "add"
+        if not (everything or replace or language in at_once):
+            log(P, f"{language}: queued, sent later with the quota left.")
+            continue
         if dry_run:
             log(P, f"{language}: would {verb} {path.name}.")
             continue
@@ -76,19 +106,46 @@ def send(video: Path, account: str, *, dry_run: bool, replace: bool) -> int:
         except HttpError as err:
             raise PublishError(f"{language}: HTTP {err.resp.status}: {err}") from err
         log(P, f"{language}: {verb} done.")
+        if language in missing:
+            missing.remove(language)
+            set_queue(video.parent.parent, account, missing)
     log(P, f"https://www.youtube.com/watch?v={entry['id']}")
     return len(refused)
 
 
+def send_pending(videos_dir: Path = ROOT / "videos") -> int:
+    """Sends the queued translations until the daily quota is used up. Returns the number of failures."""
+    failures = 0
+    for path in sorted(videos_dir.glob(f"*/{QUEUE}")):
+        for account in list(read_json(path, {}) or {}):
+            try:
+                video = video_for(path.parent)
+                if queued(path.parent, account):
+                    send(video, account, everything=True)
+            except Exception as exc:  # noqa: BLE001 - one video must not hold back the others
+                if "quotaExceeded" in str(exc):
+                    log(P, "Daily quota reached: the rest goes tomorrow.")
+                    return failures
+                log(P, f"{path.parent.name} ({account}): ERROR {exc}")
+                failures += 1
+    return failures
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Subtitles of a video already on YouTube")
-    ap.add_argument("video", type=Path)
+    ap.add_argument("video", type=Path, nargs="?")
+    ap.add_argument("--pending", action="store_true", help="send the queued translations of every video")
+    ap.add_argument("--all", action="store_true", help="send every language now")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--replace", action="store_true", help="send again the tracks already there")
     a = ap.parse_args()
+    if a.pending:
+        raise SystemExit(1 if send_pending() else 0)
+    if not a.video:
+        ap.error("video folder required (or --pending)")
     try:
         video = video_for(a.video)
-        refused = sum(send(video, account, dry_run=a.dry_run, replace=a.replace)
+        refused = sum(send(video, account, dry_run=a.dry_run, replace=a.replace, everything=a.all)
                       for _, account in accounts.targets(load_meta(video), ["youtube"], {}))
     except PublishError as e:
         die(f"[{P}] ERROR: {e}")

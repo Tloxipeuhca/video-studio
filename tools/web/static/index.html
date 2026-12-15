@@ -7,24 +7,29 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<nav id="side" aria-label="Applications">
+  <div class="brand">video-studio</div>
+  <button type="button" id="tab-videos" class="tab active"><span>Videos</span><small>/videos</small></button>
+  <button type="button" id="tab-planning" class="tab"><span>Planning</span><small>/planning</small></button>
+  <button type="button" id="tab-pending" class="tab"><span>Comments <span id="pending-count" class="count">0</span></span><small>/comments</small></button>
+  <button type="button" id="tab-next" class="tab"><span>Next video</span><small>/next</small></button>
+  <button type="button" id="tab-related" class="tab"><span>Related videos <span id="related-count" class="count">0</span></span><small>/related</small></button>
+  <div class="slot">Room for other applications: one entry, one address.</div>
+</nav>
 <header>
-  <h1>video-studio</h1>
-  <span id="updated" class="muted">Loading…</span>
+  <div class="htitle"><h1 id="page-title">Videos</h1><span id="updated" class="muted">Loading…</span></div>
   <span id="accounts" class="accounts"></span>
+  <span id="quota" class="quota" hidden>
+    <button type="button" id="quota-btn" aria-expanded="false" aria-controls="quota-panel"><span class="qline"><b id="quota-text"></b><span id="quota-reset"></span></span><span class="quota-bar"><i id="quota-fill"></i></span></button>
+  </span>
+  <button id="refresh" type="button" class="hbtn">Refresh</button>
   <span id="lang" class="lang" role="group" aria-label="Langue / Language"><button type="button" data-lang="fr">FR</button><button type="button" data-lang="en">EN</button></span>
-  <button id="refresh" type="button">Refresh</button>
 </header>
 <main>
+  <div id="quota-panel" class="quota-panel" hidden></div>
   <div id="update" class="note" hidden>A new version of this page is available. <button type="button" id="reload">Reload</button></div>
   <div id="errors"></div>
   <div id="tiles" class="tiles"></div>
-  <nav>
-    <button type="button" id="tab-videos" class="tab active">Videos</button>
-    <button type="button" id="tab-pending" class="tab">To answer <span id="pending-count" class="count">0</span></button>
-    <button type="button" id="tab-next" class="tab">Next video</button>
-    <button type="button" id="tab-planning" class="tab">Planning</button>
-    <button type="button" id="tab-related" class="tab">Related videos <span id="related-count" class="count">0</span></button>
-  </nav>
   <section id="related" hidden></section>
   <section id="videos">
     <div id="filters" class="filters">
@@ -68,7 +73,9 @@
         </select>
       </label>
       <label><input type="checkbox" id="f-pending"> To answer only</label>
+      <label><input type="checkbox" id="f-group" checked> Shorts under their lesson</label>
       </div>
+      <span id="f-views" class="pl-seg" role="group" aria-label="Display"><button type="button" data-view="table">Table</button><button type="button" data-view="cards">Cards</button></span>
       <span class="fend">
         <span id="f-count" class="muted" role="status"></span>
         <button type="button" id="f-reset" class="icon" title="Reset" aria-label="Reset filters">&#x2715;</button>
@@ -135,5 +142,6 @@
 <script src="/planner.js"></script>
 <script src="/related.js"></script>
 <script src="/app.js"></script>
+<script src="/table.js"></script>
 </body>
 </html>

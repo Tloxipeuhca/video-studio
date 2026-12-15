@@ -36,6 +36,7 @@ from studio import NeedsConfirmation, Studio  # noqa: E402  (also sets the tools
 
 import accounts  # noqa: E402
 import collect  # noqa: E402
+import quota  # noqa: E402
 from access import DEV_USER, LAN_USER, Access  # noqa: E402
 from common import ROOT, PublishError, load_secret, log, read_json, save_secret  # noqa: E402
 from settings import get  # noqa: E402
@@ -43,11 +44,14 @@ from settings import get  # noqa: E402
 P = "web"
 STATIC = Path(__file__).resolve().parent / "static"
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-         "/performance.js": ("performance.js", "text/javascript"), "/planner.js": ("planner.js", "text/javascript"),
+         "/performance.js": ("performance.js", "text/javascript"), "/table.js": ("table.js", "text/javascript"), "/planner.js": ("planner.js", "text/javascript"),
          "/i18n.js": ("i18n.js", "text/javascript"), "/related.js": ("related.js", "text/javascript"),
          "/style.css": ("style.css", "text/css"),
          # flag-icons (MIT, static/flags/LICENSE): one per subtitle language
          **{f"/flags/{c}.svg": (f"flags/{c}.svg", "image/svg+xml") for c in ("fr", "us", "de", "es", "cn", "in")}}
+# the pages of the application: one address each (/planning?youtube=...), all served by the same file;
+# another application can be added the same way
+PAGES = ("/videos", "/comments", "/next", "/planning", "/related")
 SECRET_NAME = "web.proxy.json"
 SECRET_HEADER = "X-VS-Proxy-Secret"
 ACCESS_HEADER = "X-VS-Access"  # set by the proxy route: "sso" or "lan"
@@ -82,6 +86,7 @@ def version_info() -> dict:
 
 ROUTES = [
     ("GET", r"/api/version", lambda s, q: version_info()),
+    ("GET", r"/api/quota", lambda s, q: quota.status()),
     ("GET", r"/api/dashboard", lambda s, q: s.dashboard(q.get("refresh", "cached"))),
     ("GET", r"/api/youtube/analytics", lambda s, q: s.analytics_videos()),
     ("GET", r"/api/youtube/audience", lambda s, q: s.audience()),
@@ -311,6 +316,8 @@ def make_handler(studio: Studio, auth: Auth):
                 if method == "GET" and url.path == "/":  # tells which name to add to VS_WEB_USERS
                     log(P, f"Refused: {reason}")
                 return self._send(403, (reason + "\n").encode("utf-8"), "text/plain")
+            if method == "GET" and url.path in PAGES:
+                return self._send(200, (STATIC / "index.html").read_bytes(), "text/html")
             if method == "GET" and url.path in FILES:  # the page itself, whatever the address asks for
                 name, content_type = FILES[url.path]
                 return self._send(200, (STATIC / name).read_bytes(), content_type)
@@ -411,7 +418,11 @@ def make_handler(studio: Studio, auth: Auth):
                 return self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
             except Exception as e:  # noqa: BLE001
                 status = getattr(getattr(e, "resp", None), "status", None)
-                if status:  # googleapiclient HttpError: its reason is meant to be shown
+                if status and "quotaexceeded" in (str(e) + str(getattr(e, "content", b""))).lower():
+                    quota.record("youtube.refused", refused=True)  # the counter shows it, whatever the sum says
+                    back = datetime.fromisoformat(quota.status()["resets_at"]).astimezone().strftime("%H:%M")
+                    message = f"YouTube daily quota used up: nothing is lost, try again after {back} (the counter starts again then)."
+                elif status:  # googleapiclient HttpError: its reason is meant to be shown
                     message = f"YouTube refused (HTTP {status}): {getattr(e, 'reason', '') or 'no detail'}"
                 else:
                     message = "Internal error: see the server log."
