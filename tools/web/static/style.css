@@ -694,3 +694,10 @@ dialog.infobox #dbody > .infofoot { margin-top:10px }
   .t td:nth-child(n+5):not(:last-child) { font-size:12px } .t .cum { margin-left:4px; font-size:11px }
   .tcol .meta { gap:4px 6px } .meta .kc { font-size:11px; padding:1px 7px }
 }
+.coverbox { margin:16px 0 0; padding-top:12px; border-top:1px solid var(--line) }
+.coverbox h4 { margin:0 0 8px }
+.covers { display:flex; flex-wrap:wrap; gap:12px }
+.covers figure { margin:0; max-width:240px }
+.covers img { display:block; max-width:100%; max-height:240px; border-radius:8px; border:1px solid var(--line) }
+.covers figcaption { font-size:12px; margin-top:4px }
+.coverbox .actions { margin-top:8px }

@@ -163,8 +163,9 @@ function nextFree(chan, from = Date.now(), except = null) {
 
 // --------------------------------------------------------------------- alerts
 function lessonOf(e) {
-  for (const link of e.video.links || []) {
-    const lesson = [...plan.entries.values()].find((x) => x.platform === "youtube" && x.id === link && x.video !== e.video);
+  for (const link of [e.video.related_to, ...(e.video.links || [])].filter(Boolean)) {
+    const lesson = [...plan.entries.values()].find((x) => x.platform === "youtube" && x.video !== e.video
+      && (x.id === link || x.video.folder === link));
     if (lesson) return lesson;
   }
   return null;

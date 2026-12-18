@@ -31,7 +31,7 @@ $build = @{ version = $version; commit = $commit; built = (Get-Date -Format "yyy
 Write-Host "Version $version, build $commit"
 
 Write-Host "`n=== Uploading the code ===" -ForegroundColor Cyan
-$paths = @("tools", "assets", "docs", "tests", "requirements.txt", "requirements-dev.txt", "pytest.ini", "README.md", ".env", ".env.example", "Dockerfile", "compose.yaml", ".dockerignore", "VERSION") |
+$paths = @("tools", "config", "assets", "docs", "tests", "requirements.txt", "requirements-dev.txt", "pytest.ini", "README.md", ".env", ".env.example", "Dockerfile", "compose.yaml", ".dockerignore", "VERSION") |
     Where-Object { Test-Path (Join-Path $Root $_) }
 Send-Tar -Target $Target -Paths $paths -Exclude @("__pycache__", "*.pyc", "tools/bench/results")
 Invoke-Remote $Target "chmod 600 .env && grep -E '^VS_(SECRETS|GOPASS)' .env"

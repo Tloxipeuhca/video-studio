@@ -28,7 +28,7 @@ import reply  # noqa: E402
 import watch  # noqa: E402
 from caption import HASHTAG, limit_hashtags  # noqa: E402
 from common import (MAX_ATTEMPTS, PublishError, caption_for, entry_key, log, parse_schedule,  # noqa: E402
-                    now_iso, read_json, lock_path, single_instance, write_json)
+                    now_iso, read_json, resolve_cover, lock_path, single_instance, write_json)
 from schedule import publish_time  # noqa: E402
 from render import ACCOUNT_ID, delta_24h, hourly_views, series  # noqa: E402
 from watch import end_ratio, report_rows  # noqa: E402,F401
@@ -134,7 +134,7 @@ def visibility(platform: str, entry: dict | None, video: dict | None, meta: dict
     else:
         planned = f"will be {TIKTOK_PRIVACY.get(pm.get('privacy', 'SELF_ONLY'), ('', 'Only me'))[1].lower()}"
     if not meta.get("schedule") or platform not in TIMER_PLATFORMS:
-        return out("none", "Not published", f"no schedule, {planned}")
+        return out("none", "Local", f"no schedule, {planned}")
     try:
         at = parse_schedule(meta["schedule"])
     except PublishError:
@@ -143,8 +143,8 @@ def visibility(platform: str, entry: dict | None, video: dict | None, meta: dict
         if given_up:
             return out("none", "Gave up",
                        f"{MAX_ATTEMPTS} failed attempts: change the schedule to try again")
-        return out("planned", "Due", f"the server publishes within 5 min, {planned}")
-    return out("planned", "Planned", f"{at:%Y-%m-%d %H:%M}, {planned}")
+        return out("planned", "Local · due", f"the server publishes within 5 min, {planned}")
+    return out("planned", "Local · planned", f"{at:%Y-%m-%d %H:%M}, {planned}")
 
 
 def row_time(platform: str, state: str, entry: dict | None, video: dict | None, meta: dict | None) -> str | None:
@@ -190,6 +190,8 @@ SHORT_MAX_S = 180  # a YouTube Short: vertical or square, three minutes at most
 
 def video_format(rows: list[dict], meta: dict, title: str | None) -> str:
     """"short" or "long", from what a platform measured; before publication, from the #Shorts of the texts."""
+    if meta.get("kind") in ("short", "lesson"):  # said by the author in publish.json: nothing to guess
+        return "short" if meta["kind"] == "short" else "long"
     for row in rows:
         if row.get("duration"):
             return "short" if row["duration"] <= SHORT_MAX_S and (row.get("ratio") or 0) <= 1 else "long"
@@ -316,6 +318,7 @@ def build_dashboard(state: dict, history: list[dict], local: list[dict], now: da
             "hourly": hourly if len([x for x in hourly if x is not None]) >= 3 else [],
             "pending": sum(1 for c in pending if platform == "youtube" and c["video_id"] == video["id"])}
 
+    known = {lv["folder"] for lv in local}
     items = []
     for lv in local:
         meta, published = lv.get("meta") or {}, lv.get("published") or {}
@@ -331,7 +334,7 @@ def build_dashboard(state: dict, history: list[dict], local: list[dict], now: da
                 rows.append(platform_row(platform, entry, video, meta,
                                          platform in lv.get("gave_up", ())))
         # a platform the video was never sent to, with nothing planned, is left out (unless nothing else is shown)
-        unsent = [r for r in rows if r["state"] == "none" and r["label"] == "Not published"]
+        unsent = [r for r in rows if r["state"] == "none" and r["label"] == "Local"]
         if unsent and len(unsent) < len(rows):
             rows = [r for r in rows if r not in unsent]
         youtube_id = next((r.get("id") for r in rows if r["platform"] == "youtube" and r.get("id")), None)
@@ -341,6 +344,7 @@ def build_dashboard(state: dict, history: list[dict], local: list[dict], now: da
             "folder": lv["folder"], "title": lv["title"] or lv["folder"], "youtube_id": youtube_id,
             "date": min(dates) if dates else (meta.get("schedule") or lv["folder"][:10]),
             "schedule": meta.get("schedule"), "tiktok_caption": text, "links": linked_videos(meta),
+            "related_to": meta.get("related_to") if meta.get("related_to") in known else None,
             "unpublished": any(not published.get(p) for p in TIMER_PLATFORMS
                                if p in lv.get("targets", TIMER_PLATFORMS)),
             "format": video_format(rows, meta, lv["title"]),
@@ -351,7 +355,7 @@ def build_dashboard(state: dict, history: list[dict], local: list[dict], now: da
         items.append({
             "folder": None, "title": v.get("title") or "(untitled)", "date": v.get("published"),
             "youtube_id": v["id"] if v["platform"] == "youtube" else None, "schedule": None,
-            "tiktok_caption": None, "unpublished": False, "links": [],
+            "tiktok_caption": None, "unpublished": False, "links": [], "related_to": None,
             "format": video_format([row], {}, v.get("title")),
             "platforms": [row]})
     items.sort(key=lambda i: i["date"] or "", reverse=True)
@@ -441,6 +445,12 @@ def check_meta(meta, folder: Path, current: dict) -> None:
     for key in ("description", "caption", "language", "schedule", "video", "thumbnail", "cover_url"):
         if key in meta and not isinstance(meta[key], str):
             fail(f'"{key}" must be a text')
+    if "kind" in meta and meta["kind"] not in ("short", "lesson"):
+        fail('"kind" must be short or lesson')
+    related = meta.get("related_to")
+    if related is not None and (not isinstance(related, str) or not related or "/" in related or "\\" in related
+                                or related in (".", "..")):
+        fail('"related_to" must be the name of a video folder')
     for key in ("tags", "hashtags"):
         if key in meta and not (isinstance(meta[key], list) and all(isinstance(x, str) for x in meta[key])):
             fail(f'"{key}" must be a list of texts')
@@ -626,15 +636,36 @@ class Studio:
             item["files"] = {kind: bool(folder and media_file(collect.ROOT / "videos" / folder,
                                                              metas[folder], kind))
                              for kind in MEDIA_TYPES}
+            item["files"]["cover"] = item["files"]["video"] or item["files"]["thumbnail"]
             if folder:
                 path = collect.ROOT / "videos" / folder
                 item["subtitles"] = [code for code, _ in subtitle_tracks(path, metas[folder])]
                 item["quiz"] = len((read_quiz(path / "quiz.md") or {}).get("questions", []))
         return data
 
+    def _cover(self, path: Path, meta: dict) -> tuple[Path, str] | None:
+        """The YouTube thumbnail as the publisher sends it: the "thumbnail" file, otherwise the frame taken from the
+        video at "cover_time_ms" (kept next to the video, taken again when publish.json is newer)."""
+        found = media_file(path.parent, meta, "thumbnail")
+        if found:
+            return found
+        video = media_file(path.parent, meta, "video")
+        if not video:
+            return None
+        image = video[0].with_suffix(".cover.jpg")
+        if not image.is_file() or image.stat().st_mtime < path.stat().st_mtime:
+            try:  # the web container has no ffmpeg: the frame kept by the last dry run or publication is served then
+                image = resolve_cover(video[0], meta | {"_dir": path.parent}, "youtube")["image"] or image
+            except OSError:
+                pass
+        return (image, "image/jpeg") if image and image.is_file() else None
+
     def media(self, folder: str, kind: str) -> tuple[Path, str]:
         path, meta, _ = self._project(folder)
-        found = media_file(path.parent, meta, kind) if kind in MEDIA_TYPES else None
+        if kind == "cover":
+            found = self._cover(path, meta)
+        else:
+            found = media_file(path.parent, meta, kind) if kind in MEDIA_TYPES else None
         if not found:
             raise PublishError("No such file on the server.")
         return found

@@ -164,7 +164,7 @@ Formats a browser cannot decode (some `.mov` or `.mkv`) do not play.
 | Control | Choices |
 |---|---|
 | Search | words of the title, folder or hashtags |
-| Status | All, Upcoming (planned, scheduled, not published), TikTok draft to post, Public, Private or unlisted |
+| Status | All, Upcoming (planned, scheduled, local), Local (on disk, not on YouTube yet), TikTok draft to post, Public, Private or unlisted |
 | Platform | All, YouTube, TikTok: only those lines are shown, and the sort uses their figures |
 | Format | All, Shorts (vertical or square, 3 minutes at most), Long videos; before publication, a video is a Short when its texts say `#Shorts` |
 | Channel | one of the channels ticked (only shown when there are several) |

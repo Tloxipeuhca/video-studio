@@ -173,8 +173,9 @@ function sortRows(rows) {
 // filters; a Short whose lesson is not in the list stays alone.
 function arrange(items) {
   const all = sortRows(items.map(toRow));
-  const lessons = new Map(all.filter((r) => r.video.format !== "short" && r.video.youtube_id).map((r) => [r.video.youtube_id, r]));
-  const lessonOf = (r) => (r.video.format === "short" ? lessons.get(r.video.links?.[0]) : undefined);
+  const lessons = new Map(all.filter((r) => r.video.format !== "short")
+    .flatMap((r) => [[r.video.youtube_id, r], [r.video.folder, r]].filter(([k]) => k)));
+  const lessonOf = (r) => (r.video.format === "short" ? lessons.get(r.video.related_to) || lessons.get(r.video.links?.[0]) : undefined);
   const kidsOf = new Map();
   for (const r of all) {
     const lesson = lessonOf(r);

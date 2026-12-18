@@ -80,9 +80,11 @@ powershell -ExecutionPolicy Bypass -File tools\deploy\pull_feedback.ps1         
 ```
 
 This writes `videos\RETOURS.md` (from `stats/RETOURS.md` on the server, command
-`.venv/bin/python tools/stats/feedback.py`). The folder name of each video leads to its notes and its
+`.venv/bin/python tools/stats/feedback.py`), and `videos\SERIES.md` next to it. The folder name of each video leads to its notes and its
 editing script. When the video was rendered with editkit, the biggest drop is named after the segment
-of the edit ([editing.md](editing.md#timeline-file)).
+of the edit ([editing.md](editing.md#timeline-file)). The videos live on the server: to read the `SUIVI.md` and the
+editing script of one, copy it with `powershell -ExecutionPolicy Bypass -File tools\deploy\pull_video.ps1 <folder>`
+(`-Full`: the final videos and the sources too).
 
 With few videos, these are leads to test, not proven rules.
 

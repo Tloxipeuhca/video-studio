@@ -73,7 +73,7 @@ video-studio/
    powershell -ExecutionPolicy Bypass -File tools\deploy\pull_feedback.ps1   # writes videos\RETOURS.md (-Account youtube=<name>: another channel)
    ```
 
-1. Create `videos/YYYY-MM-DD_topic/` with `source/`, `montage/`, `output/`.
+1. Create `videos/YYYY-MM-DD_topic/` with `source/`, `montage/`, `output/` (a work area on the PC: the server keeps the videos, see step 4; `tools\deploy\pull_video.ps1 <folder>` brings an old one back).
 2. Render the video into `output/` with an FFmpeg/Python script in `montage/` (effects: [docs/editing.md](docs/editing.md)).
 3. Write `publish.json` (see [docs/metadata.md](docs/metadata.md)).
 4. Send it to the server, with or without a publishing time:

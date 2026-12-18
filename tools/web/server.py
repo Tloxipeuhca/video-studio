@@ -63,7 +63,7 @@ CSP = ("default-src 'self'; img-src 'self' https://i.ytimg.com https://yt3.ggpht
        "https://*.googleusercontent.com; frame-src https://www.youtube-nocookie.com "
        "https://www.tiktok.com; object-src 'none'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-MEDIA_ROUTE = r"/media/([^/]{1,200})/(video|thumbnail)"
+MEDIA_ROUTE = r"/media/([^/]{1,200})/(video|thumbnail|cover)"
 CHUNK = 256 * 1024
 STARTED = datetime.now(timezone.utc).isoformat(timespec="seconds")
 

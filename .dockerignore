@@ -3,6 +3,7 @@
 !requirements.txt
 !VERSION
 !tools
+!config
 **/__pycache__
 **/*.pyc
 **/local*.json

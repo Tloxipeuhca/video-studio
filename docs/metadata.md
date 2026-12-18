@@ -31,6 +31,8 @@ Each video folder has a `publish.json`. Paths are relative to that folder.
 | `caption` | No | TikTok (and Instagram) caption (default: `title`) |
 | `hashtags` | No | Appended to the caption on TikTok (and Instagram) |
 | `thumbnail` | No | Reference cover image |
+| `kind` | No | `short` or `lesson`: what the video is, said by the author (the web page otherwise guesses from the measured duration, or `#Shorts` in the texts) |
+| `related_to` | No | Folder name of the video this one belongs to (a Short: its full lesson), e.g. `2026-12-18_edu-maths-5e-05-p1`. Works before either is online; the web page groups the Short under it and warns if the Short goes out before the lesson |
 | `cover_time_ms` | No | Position in the video used when an image cannot be sent |
 | `cover_url` | No | Public image URL (the only way to send it to Instagram) |
 | `accounts` | No | Account (channel) of each platform: `{"youtube": "ChannelA", "tiktok": ["A", "B"]}`. A list publishes the video once on each account. Without it: the only account if the platform has one, otherwise the upload commands ask (the timer refuses) ([configuration.md](configuration.md#several-accounts-per-platform)). `--account youtube=X` on the command line takes priority |

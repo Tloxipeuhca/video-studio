@@ -66,11 +66,11 @@ const FRENCH = {
   "read only": "lecture seule", "You can look, not change": "Consultation seule", "No channel ticked: open the list to tick some.": "Aucune chaîne cochée : ouvre la liste pour en cocher.",
   "No channel ticked: open the Channels list.": "Aucune chaîne cochée : ouvre la liste Chaînes.", "{0} account \"{1}\" is not available.": "Le compte {0} « {1} » n'est pas disponible.",
   // tiles
-  "Deleted on YouTube": "Supprimée sur YouTube", "Publish again": "Republier", "Deleted": "Supprimée", "removed from YouTube": "retirée de YouTube",
+  "Remove from the list": "Retirer de la liste", "Publish again": "Republier", "Deleted": "Supprimée", "removed from YouTube": "retirée de YouTube",
   "Show the videos deleted on YouTube": "Afficher les vidéos supprimées sur YouTube", "Show the deleted": "Afficher les supprimées", "Hide the deleted": "Masquer les supprimées",
-  "Mark \"{0}\" as deleted on YouTube? It leaves this list and is not sent again.": "Marquer « {0} » comme supprimée sur YouTube ? Elle quitte cette liste et n'est pas renvoyée.",
+  "Remove \"{0}\" from the list? It is already gone from YouTube: it leaves this list and is not sent again.": "Retirer « {0} » de la liste ? Elle n'existe déjà plus sur YouTube : elle quitte cette liste et n'est pas renvoyée.",
   "Send \"{0}\" to YouTube again? The server publishes it at its planned date.": "Renvoyer « {0} » sur YouTube ? Le serveur la publie à sa date prévue.",
-  "Marked as deleted.": "Marquée comme supprimée.", "Back in the queue: the server will publish it.": "Remise dans la file : le serveur la publiera.",
+  "Removed from the list.": "Retirée de la liste.", "Back in the queue: the server will publish it.": "Remise dans la file : le serveur la publiera.",
   "The video is still on YouTube: delete it there first.": "La vidéo est toujours sur YouTube : supprime-la d'abord là-bas.",
   "This video was never sent to this channel.": "Cette vidéo n'a jamais été envoyée sur cette chaîne.",
   "YouTube could not be read: try again when the figures are back.": "YouTube n'a pas pu être lu : réessaie quand les chiffres seront revenus.",
@@ -98,7 +98,7 @@ const FRENCH = {
   // states (server)
   "Scheduled": "Programmée", "Unlisted": "Non répertoriée", "Private": "Privée", "Unknown visibility": "Visibilité inconnue", "Not found": "Introuvable",
   "Published": "Publiée", "Draft sent": "Brouillon envoyé", "Friends": "Amis", "Followers only": "Abonnés seulement", "Only me": "Moi uniquement",
-  "Not published": "Non publiée", "Gave up": "Abandon", "Due": "Imminente", "Planned": "Planifiée", "link only": "lien seulement", "private until {0}": "privée jusqu'au {0}",
+  "Not published": "Non publiée", "Local": "Local", "Local · due": "Local · imminente", "Local · planned": "Local · planifiée", "Local (not on YouTube yet)": "Local (pas encore sur YouTube)", "Gave up": "Abandon", "link only": "lien seulement", "private until {0}": "privée jusqu'au {0}",
   "YouTube could not be read": "YouTube n'a pas pu être lu", "deleted, or not listed yet": "supprimée, ou pas encore listée", "by hand, not matched on the channel": "à la main, introuvable sur la chaîne",
   "not public: finish in the TikTok app": "pas publique : à terminer dans l'application TikTok", "TikTok could not be read": "TikTok n'a pas pu être lu",
   "as sent; not in the public list": "telle qu'envoyée ; absente de la liste publique", "not in the public list": "absente de la liste publique", "visibility not tracked": "visibilité non suivie",
@@ -138,7 +138,7 @@ const FRENCH = {
   "In YouTube Studio, open the Short, choose the lesson in \"Related video\" and save, then tick it here. The YouTube API cannot do it.": "Dans YouTube Studio, ouvre le Short, choisis la leçon dans « Vidéo similaire » et enregistre, puis coche-le ici. L'API YouTube ne permet pas de le faire.",
   "{0} left out: 5 hashtags at most.": "{0} écartés : 5 hashtags au maximum.", "On YouTube but not here: {0}": "Sur YouTube mais pas ici : {0}", "Show what differs from YouTube": "Montrer ce qui diffère de YouTube",
   "Reference": "Référence", "≠ Text and hashtags": "≠ Texte et hashtags", "≠ Text differs": "≠ Texte différent", "≠ Hashtags differ": "≠ Hashtags différents", "= Same as YouTube": "= Identique à YouTube",
-  "Download": "Télécharger", "{0} questions": "{0} questions", "{0} languages": "{0} langues", "Platforms": "Plateformes", "Edit fields": "Modifier les champs", "View or edit the JSON": "Voir ou modifier le JSON",
+  "Download": "Télécharger", "Thumbnail": "Miniature", "Copy image": "Copier l'image", "Sent to YouTube at publication": "Envoyée à YouTube à la publication", "On YouTube now": "Sur YouTube maintenant", "Image copied.": "Image copiée.", "Could not copy the image: use Download.": "Impossible de copier l'image : utilise Télécharger.", "{0} questions": "{0} questions", "{0} languages": "{0} langues", "Platforms": "Plateformes", "Edit fields": "Modifier les champs", "View or edit the JSON": "Voir ou modifier le JSON",
   "Save publish.json": "Enregistrer publish.json", "Back": "Retour", "Already published: changing this file does not modify what is online.": "Déjà publiée : modifier ce fichier ne change pas ce qui est en ligne.",
   "published.json (publication log, read only)": "published.json (journal de publication, lecture seule)",
   // statistics

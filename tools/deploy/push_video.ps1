@@ -3,15 +3,17 @@
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\push_video.ps1 videos\2026-11-28_xxx
 #   powershell -ExecutionPolicy Bypass -File tools\deploy\push_video.ps1 videos\2026-11-28_xxx -Schedule "2026-11-28T18:00"
 #
-# Sent: publish.json and output\ (final video, thumbnails), without output\archive.
-# Never sent: source\ (heavy and not needed to publish). published.json: only if the server has none.
+# Sent: publish.json and output\ (final video, thumbnails), SUIVI.md, quiz.md, montage\ (the editing scripts),
+# without output\archive. published.json: only if the server has none.
+# -WithSource also sends source\ and output\archive (heavy, not needed to publish): the server keeps the videos,
+# so send them before emptying the PC folder.
 # A publish.json modified on the web page is not overwritten: the script stops and shows how to fetch
 #   it. -Force overwrites it anyway.
 # -Schedule writes "schedule" into publish.json (server local time if no time zone) before sending:
 #           the server timer publishes at that time. Without "schedule", publishing is manual only.
 #   -Account youtube=ChannelA,tiktok=Other: account of each platform (written into publish.json). When a platform has
 #            several accounts in .env and publish.json does not name one, the script asks which one.
-param([Parameter(Mandatory = $true)][string]$Folder, [string]$Schedule = "", [string]$Target = "", [switch]$Force,
+param([Parameter(Mandatory = $true)][string]$Folder, [string]$Schedule = "", [string]$Target = "", [switch]$Force, [switch]$WithSource,
       [ValidatePattern('^[A-Za-z0-9_=,-]{0,200}$')][string]$Account = "")
 . "$PSScriptRoot\common.ps1"
 if (-not $Target) { $Target = $DefaultTarget }
@@ -81,12 +83,15 @@ foreach ($platform in @("youtube", "tiktok") + $(if ($json.instagram) { @("insta
 Write-Host "=== Sending $rel to $Target ===" -ForegroundColor Cyan
 $paths = @("$rel/publish.json", "$rel/output")
 if (Test-Path (Join-Path $full "quiz.md")) { $paths += "$rel/quiz.md" }     # read by the web page
+if (Test-Path (Join-Path $full "SUIVI.md")) { $paths += "$rel/SUIVI.md" }   # notes of the video, read before the next ones
+if (Test-Path (Join-Path $full "montage")) { $paths += "$rel/montage" }     # the editing scripts
+if ($WithSource -and (Test-Path (Join-Path $full "source"))) { $paths += "$rel/source" }
 # published.json: sent only if the server has none yet (after that, the server is the reference)
 if (Test-Path (Join-Path $full "published.json")) {
     $remote = ssh $Target "test -f '$RemoteDir/$rel/published.json' && echo PRESENT || echo ABSENT"
     if ($remote -match "ABSENT") { $paths += "$rel/published.json"; Write-Host "published.json missing on the server: sent." -ForegroundColor Yellow }
 }
-Send-Tar -Target $Target -Paths $paths -Exclude @("$rel/output/archive")
+Send-Tar -Target $Target -Paths $paths -Exclude $(if ($WithSource) { @() } else { @("$rel/output/archive") })
 Invoke-Remote $Target ".venv/bin/python tools/publish/run.py '$rel' --dry-run"
 Write-Host "`nOn the server. Publishing: automatic at the 'schedule' time, or manual:" -ForegroundColor Green
 Write-Host "  ssh $Target `"cd $RemoteDir && .venv/bin/python tools/publish/run.py '$rel'`""

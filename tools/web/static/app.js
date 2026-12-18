@@ -263,7 +263,7 @@ function mergeDashboards(parts) {
   }
   // each channel answers alone: a platform the video was never sent to (nothing planned) is left out once another row shows
   for (const v of merged.videos) {
-    const unsent = (r) => r.state === "none" && r.label === "Not published";
+    const unsent = (r) => r.state === "none" && r.label === "Local";
     if (v.platforms.some((r) => !unsent(r))) v.platforms = v.platforms.filter((r) => !unsent(r));
   }
   if (parts.length > 1) {
@@ -711,7 +711,7 @@ function showPlayer(video, chosen) {
 
 // ---------------------------------------------------------------- filter, sort
 const STATUS = {
-  upcoming: ["planned", "none", "scheduled"], draft: ["draft"], public: ["public"],
+  upcoming: ["planned", "none", "scheduled"], local: ["none", "planned"], draft: ["draft"], public: ["public"],
   private: ["private", "unlisted", "restricted"],
 };
 // Videos removed from YouTube: hidden unless "Deleted" is shown
@@ -728,7 +728,7 @@ function setShowDeleted(on) {
 const removedRow = (video, rows) => video.folder && rows.find((p) => p.platform === "youtube" && (p.state === "deleted" || p.label === "Not found"));
 async function markRemoved(video, row, action) {
   const ask = action === "delete"
-    ? `Mark "${video.title}" as deleted on YouTube? It leaves this list and is not sent again.`
+    ? `Remove "${video.title}" from the list? It is already gone from YouTube: it leaves this list and is not sent again.`
     : `Send "${video.title}" to YouTube again? The server publishes it at its planned date.`;
   if (!window.confirm(translate(ask))) return;
   const path = `/api/projects/${encodeURIComponent(video.folder)}/publication`, body = { platform: "youtube", action };
@@ -739,14 +739,14 @@ async function markRemoved(video, row, action) {
     if (!error.confirm || !window.confirm(`${translate(error.message)}\n\n${translate("Continue?")}`)) throw error;
     await api(path, { ...body, confirm_past: true }, scope);
   }
-  toast(action === "delete" ? "Marked as deleted." : "Back in the queue: the server will publish it.");
+  toast(action === "delete" ? "Removed from the list." : "Back in the queue: the server will publish it.");
   await load("cached");
 }
 function removedButtons(video, rows, cls) {
   const row = removedRow(video, rows);
   if (!row) return null;
   const run = (action) => (e) => guard(e.currentTarget, () => markRemoved(video, row, action));
-  return [row.state === "deleted" ? null : el("button", { type: "button", class: cls, onclick: run("delete") }, "Deleted on YouTube"),
+  return [row.state === "deleted" ? null : el("button", { type: "button", class: cls, onclick: run("delete") }, "Remove from the list"),
     el("button", { type: "button", class: cls, onclick: run("republish") }, "Publish again")];
 }
 const total = (rows, pick) => {
@@ -814,20 +814,23 @@ const groupSetting = () => { try { return localStorage.getItem("vs-group") !== "
 const sumOf = (items, key) => items.reduce((t, i) => t + i.rows.reduce((u, r) => u + (r[key] || 0), 0), 0);
 
 function groupedCards(list) {
-  const lessonOf = (item) => item.video.format === "short" ? item.video.links?.[0] : null;
-  const lessons = new Map(list.filter((i) => i.video.format !== "short" && i.video.youtube_id).map((i) => [i.video.youtube_id, i]));
+  const lessonOf = (item) => item.video.format === "short" ? item.video.related_to || item.video.links?.[0] : null;
+  // a lesson is found by its folder (related_to, works before it is online) or by its YouTube id (link in the text)
+  const lessons = new Map(list.filter((i) => i.video.format !== "short")
+    .flatMap((i) => [[i.video.youtube_id, i], [i.video.folder, i]].filter(([k]) => k)));
   const kids = new Map();
   for (const item of list) {
     const id = lessonOf(item);
-    if (id && lessons.has(id)) kids.set(id, [...(kids.get(id) || []), item]);
+    const lesson = id && lessons.get(id);
+    if (lesson) kids.set(lesson, [...(kids.get(lesson) || []), item]);
   }
   const cards = [];
   for (const item of list) {
     const id = lessonOf(item);
     if (id && lessons.has(id)) continue; // shown under its lesson
-    const shorts = item.video.youtube_id ? kids.get(item.video.youtube_id) : null;
+    const shorts = kids.get(item);
     if (!shorts) { cards.push(videoCard(item)); continue; }
-    const key = item.video.youtube_id;
+    const key = item.video.youtube_id || item.video.folder;
     const sum = (k) => num(sumOf(shorts, k));
     const details = el("details", { class: "shorts", open: openGroups.has(key) || undefined,
       ontoggle: (e) => { if (e.target.open) openGroups.add(key); else openGroups.delete(key); } },
@@ -1354,6 +1357,32 @@ function subtitleInfo(tracks) {
   return [el("div", { class: "playerbar" }, buttons), box];
 }
 
+// The thumbnail YouTube gets at publication (the "thumbnail" file, or the frame at cover_time_ms), to copy by hand
+async function copyImage(src) {
+  try {
+    const bitmap = await createImageBitmap(await (await fetch(src)).blob());
+    const canvas = el("canvas", { width: bitmap.width, height: bitmap.height });
+    canvas.getContext("2d").drawImage(bitmap, 0, 0);
+    const png = await new Promise((done) => canvas.toBlob(done, "image/png"));   // the clipboard takes PNG
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    toast("Image copied.");
+  } catch { toast("Could not copy the image: use Download."); }
+}
+function coverInfo(folder) {
+  const video = (data?.videos || []).find((v) => v.folder === folder);
+  if (!video?.files?.cover) return [];
+  const src = mediaUrl(folder, "cover");
+  const live = video.platforms.some((r) => r.platform === "youtube" && r.id && EMBEDS.youtube.states.includes(r.state));
+  const shows = [el("figure", {}, el("img", { src, alt: translate("Thumbnail"), loading: "lazy" }),
+    el("figcaption", { class: "muted" }, "Sent to YouTube at publication"))];
+  if (live) shows.push(el("figure", {}, el("img", { src: `https://i.ytimg.com/vi/${encodeURIComponent(video.youtube_id)}/mqdefault.jpg`, alt: "" }),
+    el("figcaption", { class: "muted" }, "On YouTube now")));
+  return [el("div", { class: "coverbox" }, el("h4", {}, "Thumbnail"), el("div", { class: "covers" }, shows),
+    el("div", { class: "actions" },
+      el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => copyImage(src)) }, "Copy image"),
+      el("button", { type: "button", onclick: () => el("a", { href: src, download: `${folder}.jpg` }).click() }, "Download")))];
+}
+
 async function showInfo(folder, first) {
   const p = await api(`/api/projects/${encodeURIComponent(folder)}`);
   openComments = null;
@@ -1383,7 +1412,7 @@ async function showInfo(folder, first) {
     tabs.forEach((tab) => tab.setAttribute("aria-selected", String(tab === on)));
     panel.replaceChildren(...(chosen === "quiz" ? quizInfo(p.quiz)
       : chosen === "subtitles" ? subtitleInfo(p.subtitles) : [...platformInfo(chosen, shown[0]),
-        ...(chosen.platform === "youtube" ? relatedInfo(folder) : [])]));
+        ...(chosen.platform === "youtube" ? [...coverInfo(folder), ...relatedInfo(folder)] : [])]));
   };
   select(first === "quiz" && quizTab ? "quiz" : first === "subtitles" && subTab ? "subtitles" : shown[0]);
   $("dialog").dataset.next = "infobox";

@@ -32,9 +32,9 @@ NOW = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
     ("tiktok", {}, {"privacy": None}, {}, "public", "Public"),
     ("tiktok", {"mode": "inbox", "id": "v_inbox"}, None, {}, "draft", "Draft sent"),
     ("tiktok", {"mode": "direct", "privacy": "SELF_ONLY"}, None, {}, "private", "Only me"),
-    ("youtube", None, None, {}, "none", "Not published"),
-    ("youtube", None, None, {"schedule": "2026-12-05T18:00+00:00"}, "planned", "Planned"),
-    ("youtube", None, None, {"schedule": "2026-11-20T18:00+00:00"}, "planned", "Due"),
+    ("youtube", None, None, {}, "none", "Local"),
+    ("youtube", None, None, {"schedule": "2026-12-05T18:00+00:00"}, "planned", "Local · planned"),
+    ("youtube", None, None, {"schedule": "2026-11-20T18:00+00:00"}, "planned", "Local · due"),
     ("youtube", None, None, {"schedule": "soon"}, "unknown", "Not published"),
 ])
 def test_visibility(platform, entry, video, meta, state, label):
@@ -146,9 +146,20 @@ def test_dashboard(project):
     ([{}], {"description": "Quiz #shorts"}, "short"),                          # not published yet
     ([{}], {"youtube": {"description": "#Shorts"}}, "short"),
     ([{}], {"description": "La le\u00e7on"}, "long"),
+    ([{}], {"kind": "short"}, "short"),                                        # said in publish.json
+    ([{"duration": 25, "ratio": 0.5625}], {"kind": "lesson"}, "long"),         # said, so not guessed
 ])
 def test_video_format(rows, meta, expected):
     assert studio.video_format(rows, meta, "Title") == expected
+
+
+@pytest.mark.parametrize("extra", [{"kind": "clip"}, {"related_to": ""}, {"related_to": "../x"}, {"related_to": 3}])
+def test_check_meta_refuses_bad_kind_and_related_to(tmp_path, extra):
+    (tmp_path / "a.mp4").write_bytes(b"x")
+    meta = {"title": "T", "video": "a.mp4"}
+    studio.check_meta(meta | {"kind": "short", "related_to": "2026-12-18_lesson"}, tmp_path, meta)
+    with pytest.raises(PublishError):
+        studio.check_meta(meta | extra, tmp_path, meta)
 
 
 def test_dashboard_keeps_unmatched_videos(project):
@@ -540,7 +551,21 @@ def test_media(web, project):
     assert web(f"/media/{project.name}/thumbnail", SIGNED)[0] == 404
     assert web("/media/..%2F../video", SIGNED)[0] == 404
     data = json.loads(web("/api/dashboard", SIGNED)[1])
-    assert data["videos"][0]["files"] == {"video": True, "thumbnail": False}
+    assert data["videos"][0]["files"] == {"video": True, "thumbnail": False, "cover": True}
+
+
+def test_cover_is_the_frame_kept_next_to_the_video(web, project):
+    (project / "output").mkdir()
+    (project / "output" / "a.mp4").write_bytes(b"not a real video")
+    assert web(f"/media/{project.name}/cover", SIGNED)[0] == 404          # nothing taken yet, no ffmpeg here
+    (project / "output" / "a.cover.jpg").write_bytes(b"jpeg")
+    status, body, headers = web(f"/media/{project.name}/cover", SIGNED)
+    assert status == 200 and body == "jpeg" and headers["Content-Type"] == "image/jpeg"
+    meta = json.loads((project / "publish.json").read_text(encoding="utf-8")) | {"thumbnail": "output/t.png"}
+    (project / "publish.json").write_text(json.dumps(meta), encoding="utf-8")
+    (project / "output" / "t.png").write_bytes(b"png")
+    status, body, headers = web(f"/media/{project.name}/cover", SIGNED)
+    assert body == "png" and headers["Content-Type"] == "image/png"       # the chosen file wins
 
 
 @pytest.mark.parametrize("name", ["../../secrets/token.json", "../other.mp4", "publish.json", None])
