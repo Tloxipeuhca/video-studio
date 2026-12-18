@@ -19,8 +19,8 @@ MATHS, GEO = "2026-12-11_edu-maths-5e-10", "2026-11-30_edu-geo-5e-01"
 BOARD = "crop=470:230:725:335,scale=900:-1:flags=lanczos"          # blackboard of the maths film
 
 
-PARA = "parallelogrammes"                     # not exported yet: the film is read in creation-studio
-PARA_EN = "parallelograms"                  # the same lesson in English, read in creation-studio
+PARA = "parallelogrammes"                     # not exported yet: the film is read in creation-lumina
+PARA_EN = "parallelograms"                  # the same lesson in English, read in creation-lumina
 TEXTS = {
     "fr": {"turn": "À toi !", "outro": ["LA LEÇON COMPLÈTE", "est sur la chaîne"]},
     "en": {"turn": "Your turn!", "outro": ["THE FULL LESSON", "is on the channel"]},
@@ -31,12 +31,12 @@ def film(name, suffix):
     if name == PARA:
         if suffix == ".srt":
             return Path(__file__).resolve().parent / "parallelogrammes_g006.srt"
-        return (ROOT.parent / "creation-studio" / "videos" / "2026-12-13_edu-maths-5e-11" / "6_videos" / "godot"
+        return (ROOT.parent / "creation-lumina" / "instances" / "maths-5e-11" / "videos" / "cours" / "fr" / "6_videos" / "godot"
                 / "g006" / "video_godot.mp4")
     if name == PARA_EN:
         if suffix == ".srt":
             return Path(__file__).resolve().parent / "parallelogrammes_en_g005.srt"
-        return (ROOT.parent / "creation-studio" / "videos" / "2026-12-13_edu-maths-5e-11-en" / "6_videos" / "godot"
+        return (ROOT.parent / "creation-lumina" / "instances" / "maths-5e-11" / "videos" / "cours" / "en" / "6_videos" / "godot"
                 / "g005" / "video_godot.mp4")
     return ROOT / "videos" / name / "output" / (name + suffix)
 
