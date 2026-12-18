@@ -221,8 +221,9 @@ function tableRow(r, { kid, group, kids, own, allKids }) {
   const counts = group ? [chip("on", WORDS.online(live)), planned ? chip("wait", WORDS.planned(planned)) : null, other ? chip("off", WORDS.other(other)) : null] : [];
   const meta = [translate(kind), ...counts];
   const showCumul = group && !opened && allKids.length;
+  const more = (name) => (showCumul ? cumul(allKids, name) : 0); // the Shorts of a lesson folded under it
   const figure = (name) => [el("span", { class: name === "views" ? "strong" : "" }, tblNum(r[name])),
-    showCumul ? el("span", { class: "cum", title: translate("Total of the Shorts of this lesson") }, `+${num(cumul(allKids, name))}${name === "views" ? ` ${translate("Shorts")}` : ""}`) : null];
+    more(name) ? el("span", { class: "cum", title: translate("Total of the Shorts of this lesson") }, `+${num(more(name))}${name === "views" ? ` ${translate("Shorts")}` : ""}`) : null];
   const state = r.main.state || "";
   const tr = el("tr", { class: `${kid ? "kid" : group || r.video.format !== "short" ? "lesson" : ""}${tbl.sel === key ? " sel" : ""}${own === false ? " dim" : ""}`.trim(), tabindex: "0",
     "aria-selected": String(tbl.sel === key), onclick: () => selectRow(r), onkeydown: (e) => { if (e.key === "Enter") selectRow(r); } },
@@ -232,7 +233,7 @@ function tableRow(r, { kid, group, kids, own, allKids }) {
     el("td", {}, el("span", { class: "chan" }, r.channels.join(", "))),
     el("td", {}, el("span", { style: `color:${STATE_COLOR[state] || "#a8a29e"}` }, r.states[0] || "—")),
     el("td", {}, r.when ? shortDate(r.when) : el("span", { class: "muted" }, translate("Not scheduled yet"))),
-    ...["views", "likes", "comments", "subs"].map((name) => el("td", { class: (r[name] === null || r[name] === undefined) && !showCumul ? "nil" : "" }, figure(name))), // "nil": no figure, left out of the phone list
+    ...["views", "likes", "comments", "subs"].map((name) => el("td", { class: (r[name] === null || r[name] === undefined) && !more(name) ? "nil" : "" }, figure(name))), // "nil": no figure, left out of the phone list
     el("td", {}, el("button", { type: "button", class: "go", "aria-label": translate("See the details"), onclick: (e) => { e.stopPropagation(); selectRow(r); } }, "›")));
   lines.push(tr);
   if (group && opened) for (const k of kids) lines.push(...tableRow(k, { kid: true, kids: [], group: false, allKids: [] }));
