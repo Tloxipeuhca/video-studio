@@ -614,3 +614,68 @@ dialog.infobox #dbody > .infofoot { margin-top:10px }
 .meta .kc.off { color:#a8a29e }
 .tcol .meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px }
 .meta .kc { white-space:nowrap }
+
+/* ===== phones and tablets: placed last so that the look of the model does not override it ===== */
+@media (max-width:900px) {
+  html, body { overflow-x:hidden; max-width:100vw }
+  #side { padding:8px; gap:4px; width:100%; box-sizing:border-box; position:sticky; top:0; z-index:20; background:#24201e; overflow-x:auto; flex-wrap:nowrap }
+  #side .tab { flex:1 0 auto; padding:10px 12px; font-size:13px }
+  header { padding:12px 12px 0; gap:8px }
+  main { padding:12px 12px 24px; gap:14px }
+  .tbl-layout { flex-direction:column; align-items:stretch }
+  .tbl-main { flex:none; width:100% }
+  .vpanel { flex:none; width:100%; box-sizing:border-box; position:static }
+  .tile.upcoming { grid-column:1 / -1 }
+  .uprow .when { flex-basis:90px }
+}
+@media (max-width:640px) {
+  header h1 { font-size:20px }
+  header .hbtn { padding:9px 12px }
+  .lang button { padding:8px 12px }
+  #quota { flex:1 1 100%; order:9 } .quota > button { min-width:0; width:100% }
+  .tiles { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+  .tiles .tile, .tiles .tile.views { grid-column:auto }
+  .tile.channel { padding:8px 10px } .tile.channel > .chantitle { margin:-8px -10px 6px; padding:6px 10px }
+  .tile.channel .value { font-size:20px }
+  .tile.upcoming { grid-column:1 / -1 }
+  .tbl-top { padding:8px }
+  .colmenu { max-width:calc(100vw - 24px) }
+}
+/* compact table: nine columns fit next to the video panel */
+.t td { padding:8px 6px } .t th { padding:2px 2px; overflow:hidden }
+.colbtn { max-width:100%; min-width:0; padding:8px 4px; gap:2px; font-size:12px; overflow:hidden; white-space:nowrap } .colbtn .mark { flex:none }
+.t td:nth-child(3) { overflow-wrap:normal }
+.go { padding:9px 10px }
+@media (max-width:640px) {
+  table.t col:nth-child(1) { width:35% !important } table.t col:nth-child(3) { width:19% !important } table.t col:nth-child(4) { width:21% !important } table.t col:nth-child(5) { width:16% !important } table.t col:nth-child(9) { width:9% !important }
+  .colbtn { font-size:11px }
+}
+@media (max-width:640px) {
+  table.t col:nth-child(1) { width:33% !important } table.t col:nth-child(3) { width:19% !important } table.t col:nth-child(4) { width:20% !important } table.t col:nth-child(5) { width:15% !important } table.t col:nth-child(9) { width:13% !important }
+  .t td:last-child { padding:8px 2px; text-align:center; overflow:visible } .t th:last-child { padding:0 }
+  .go { padding:8px 0; width:34px; min-width:0 } .chev { flex-basis:30px; height:30px }
+}
+/* phones: the tile of a channel keeps one line per figure (the details are one tap away) */
+@media (max-width:640px) {
+  .tile.channel .fig { padding:5px 0 } .tile.channel .fig .muted:not(.change) { display:none }
+  .tile.channel .fig .value { font-size:17px } .tile.channel .fig .label { font-size:12px } .tile.channel .fig .change { font-size:11px }
+}
+/* phones: the table becomes a list. Each video is a block: its title across the whole width, then one line of figures */
+@media (max-width:640px) {
+  table.t, .t thead, .t tbody { display:block } .t colgroup { display:none }
+  .t thead tr { display:flex; flex-wrap:wrap; gap:4px; padding:6px 8px; border-bottom:1px solid var(--line); background:#262220 }
+  .t th { display:block; width:auto !important; padding:0; border:0; background:transparent } .t th:last-child { display:none }
+  .colbtn { padding:7px 9px; border:1px solid var(--line); font-size:12px; gap:4px }
+  .t tbody tr { display:flex; flex-wrap:wrap; align-items:center; gap:2px 14px; padding:10px 12px; border-bottom:1px solid #3a3532 }
+  .t tbody tr:last-child { border-bottom:0 }
+  .t td, .t td:nth-child(n) { display:block; width:auto; padding:0; border:0; font-size:13px; overflow-wrap:normal }
+  .t td:nth-child(1) { order:0; flex:1 1 calc(100% - 64px); min-width:0; overflow-wrap:anywhere }
+  .t td:last-child { order:1; flex:0 0 40px; margin-left:auto }
+  .t td:nth-child(n+2):not(:last-child) { order:2 }
+  .t td.nil { display:none }
+  .t td:nth-child(2) { font-size:12px }
+  .t td:nth-child(5)::before { content:"\1F441  " } .t td:nth-child(6)::before { content:"\2665  " } .t td:nth-child(7)::before { content:"\1F4AC  " } .t td:nth-child(8)::before { content:"\1F464  " }
+  .t td:nth-child(n+5):not(:last-child) { color:var(--muted) } .t td:nth-child(5) .strong { color:var(--fg) }
+  .tcell { gap:8px } tr.kid .tcell { padding-left:16px } .ttl { font-size:14px; line-height:1.35 }
+  .go { width:40px; padding:9px 0; text-align:center }
+}

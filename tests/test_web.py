@@ -795,3 +795,63 @@ def test_each_page_has_its_address_and_quota_is_served(web):
     status, body, _ = web("/api/quota", SIGNED)
     quota = json.loads(body)
     assert status == 200 and quota["limit"] == 10000 and "resets_at" in quota
+
+
+# ------------------------------------------------ video removed from YouTube
+def _gone(project, uploaded="2026-11-20T10:00:00+00:00"):
+    """The video is no longer on the channel (its id is not in the reading)."""
+    state = collect.load_state()
+    state["videos"] = []
+    collect.write_state(state)
+    (project / "published.json").write_text(json.dumps({"youtube": {"id": "yt1", "uploadedAt": uploaded}}), encoding="utf-8")
+
+
+def _log(project):
+    return json.loads((project / "published.json").read_text(encoding="utf-8"))
+
+
+def test_not_found_then_deleted(project):
+    _gone(project)
+    data = studio.build_dashboard(collect.load_state(), [], collect.local_videos(), NOW)
+    assert data["videos"][0]["platforms"][0]["label"] == "Not found" and not data["videos"][0]["deleted"]
+    studio.Studio().mark_publication("2026-11-28_shark", {"platform": "youtube", "action": "delete"})
+    assert _log(project)["youtube"]["deleted"] is True and _log(project)["youtube"]["id"] == "yt1"
+    data = studio.build_dashboard(collect.load_state(), [], collect.local_videos(), NOW)
+    assert data["videos"][0]["platforms"][0]["state"] == "deleted" and data["videos"][0]["deleted"]
+
+
+def test_republish_removes_the_line(project):
+    _gone(project)
+    studio.Studio().mark_publication("2026-11-28_shark", {"platform": "youtube", "action": "republish"})
+    assert "youtube" not in _log(project)
+
+
+def test_republish_past_date_asks_first(project):
+    _gone(project)
+    meta = json.loads((project / "publish.json").read_text(encoding="utf-8"))
+    meta["schedule"] = "2020-01-01T10:00:00+00:00"
+    (project / "publish.json").write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(studio.NeedsConfirmation):
+        studio.Studio().mark_publication("2026-11-28_shark", {"platform": "youtube", "action": "republish"})
+    assert "youtube" in _log(project)
+    studio.Studio().mark_publication("2026-11-28_shark", {"platform": "youtube", "action": "republish", "confirm_past": True})
+    assert "youtube" not in _log(project)
+
+
+def test_removed_refused_while_video_is_listed(project):
+    with pytest.raises(PublishError, match="still on YouTube"):
+        studio.Studio().mark_publication("2026-11-28_shark", {"platform": "youtube", "action": "delete"})
+
+
+def test_removed_refused_just_after_upload(project):
+    _gone(project, uploaded=datetime.now(timezone.utc).isoformat())
+    with pytest.raises(PublishError, match="few minutes"):
+        studio.Studio().mark_publication("2026-11-28_shark", {"platform": "youtube", "action": "delete"})
+
+
+def test_removed_needs_write_right(project):
+    _gone(project)
+    app = studio.Studio()
+    with app.using(None, None, lambda platform, account: False):
+        with pytest.raises(PublishError, match="read only"):
+            app.mark_publication("2026-11-28_shark", {"platform": "youtube", "action": "delete"})

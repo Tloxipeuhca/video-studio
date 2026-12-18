@@ -102,6 +102,7 @@ ROUTES = [
     ("POST", rf"/api/youtube/comments/{ID}/edit", lambda s, b, i: s.edit_comment(i, b.get("text"))),
     ("POST", rf"/api/youtube/comments/{ID}/delete", lambda s, b, i: s.delete_comment(i)),
     ("POST", r"/api/projects/([^/]{1,200})", lambda s, b, f: s.update_project(f, b)),
+    ("POST", r"/api/projects/([^/]{1,200})/publication", lambda s, b, f: s.mark_publication(f, b)),
     ("POST", r"/api/projects/([^/]{1,200})/json", lambda s, b, f: s.update_project_json(f, b)),
 ]
 

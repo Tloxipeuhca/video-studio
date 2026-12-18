@@ -608,7 +608,8 @@ function videoCard({ video, rows, note }) {
     video.folder
       ? el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => showInfo(video.folder)) }, both("Video info", "Info")) : null,
     video.tiktok_caption
-      ? el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => copy(video.tiktok_caption)) }, both("Copy TikTok caption", "Copy caption")) : null);
+      ? el("button", { type: "button", onclick: (e) => guard(e.currentTarget, () => copy(video.tiktok_caption)) }, both("Copy TikTok caption", "Copy caption")) : null,
+    removedButtons(video, rows, ""));
   return el("article", {},
     el("div", { class: "vhead" }, thumbnail(video),
       el("div", { class: "grow" },
@@ -713,6 +714,41 @@ const STATUS = {
   upcoming: ["planned", "none", "scheduled"], draft: ["draft"], public: ["public"],
   private: ["private", "unlisted", "restricted"],
 };
+// Videos removed from YouTube: hidden unless "Deleted" is shown
+let showDeleted = false;
+try { showDeleted = localStorage.getItem("vs-deleted") === "1"; } catch { /* no storage */ }
+const deletedCount = () => (data?.videos || []).filter((v) => v.deleted).length;
+function setShowDeleted(on) {
+  showDeleted = on;
+  try { localStorage.setItem("vs-deleted", on ? "1" : "0"); } catch { /* private window */ }
+  if ($("f-deleted")) $("f-deleted").checked = on;
+  renderList();
+}
+// the YouTube line of a video that YouTube no longer lists (or that was marked deleted): mark it, or send it again
+const removedRow = (video, rows) => video.folder && rows.find((p) => p.platform === "youtube" && (p.state === "deleted" || p.label === "Not found"));
+async function markRemoved(video, row, action) {
+  const ask = action === "delete"
+    ? `Mark "${video.title}" as deleted on YouTube? It leaves this list and is not sent again.`
+    : `Send "${video.title}" to YouTube again? The server publishes it at its planned date.`;
+  if (!window.confirm(translate(ask))) return;
+  const path = `/api/projects/${encodeURIComponent(video.folder)}/publication`, body = { platform: "youtube", action };
+  const scope = { youtube: row.account };
+  try {
+    await api(path, body, scope);
+  } catch (error) {
+    if (!error.confirm || !window.confirm(`${translate(error.message)}\n\n${translate("Continue?")}`)) throw error;
+    await api(path, { ...body, confirm_past: true }, scope);
+  }
+  toast(action === "delete" ? "Marked as deleted." : "Back in the queue: the server will publish it.");
+  await load("cached");
+}
+function removedButtons(video, rows, cls) {
+  const row = removedRow(video, rows);
+  if (!row) return null;
+  const run = (action) => (e) => guard(e.currentTarget, () => markRemoved(video, row, action));
+  return [row.state === "deleted" ? null : el("button", { type: "button", class: cls, onclick: run("delete") }, "Deleted on YouTube"),
+    el("button", { type: "button", class: cls, onclick: run("republish") }, "Publish again")];
+}
 const total = (rows, pick) => {
   const values = rows.map(pick).filter((v) => v !== null && v !== undefined);
   return values.length ? values.reduce((a, b) => a + b, 0) : null;
@@ -755,6 +791,7 @@ function selection() {
   const list = [];
   const format = $("f-format").value;
   for (const video of data.videos) {
+    if (video.deleted && !showDeleted) continue;
     if (format !== "all" && video.format !== format) continue;
     const rows = video.platforms.filter((p) => (platform === "all" || p.platform === platform)
       && (channel === "all" || `${p.platform}:${p.account}` === channel));
@@ -811,7 +848,7 @@ function renderList() {
   const empty = data.videos.length ? "No video matches these filters." : "No video yet.";
   if (tblView() === "table") {
     // the filters of the columns replace the filter bar: every video of the channels shown goes to the table
-    renderTable(data.videos.map((video) => ({ video, rows: video.platforms })));
+    renderTable(data.videos.filter((video) => showDeleted || !video.deleted).map((video) => ({ video, rows: video.platforms })));
     $("list").querySelector(".note")?.remove();
     if (notice) $("list").prepend(notice);
   } else {
@@ -1519,6 +1556,8 @@ $("f-group").addEventListener("change", () => {
   try { localStorage.setItem("vs-group", $("f-group").checked ? "1" : "0"); } catch { /* private window */ }
   renderList();
 });
+$("f-deleted").checked = showDeleted;
+$("f-deleted").addEventListener("change", () => setShowDeleted($("f-deleted").checked));
 $("f-channel").addEventListener("change", () => { writeFilterUrl(); renderList(); });
 $("f-text").addEventListener("input", () => { writeFilterUrl(); renderList(); });
 $("f-toggle").addEventListener("click", () => {

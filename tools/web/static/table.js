@@ -15,6 +15,7 @@ const COLUMNS = [
   { id: "views", label: "Views", kind: "number", get: (r) => r.views, right: true },
   { id: "likes", label: "Likes", kind: "number", get: (r) => r.likes, right: true },
   { id: "comments", label: "Comm.", kind: "number", get: (r) => r.comments, right: true },
+  { id: "subs", label: "Subscribers", kind: "number", get: (r) => r.subs, right: true },
 ];
 const COL = Object.fromEntries(COLUMNS.map((c) => [c.id, c]));
 
@@ -150,6 +151,7 @@ function toRow(item) {
     channels: [...new Set((shown.length ? shown : rows).map(tblChan))], states: main.label ? [main.label] : [],
     tiktok: rows.some((p) => p.platform === "tiktok" && p.id),
     views: total(rows, (p) => p.views), likes: total(rows, (p) => p.likes), comments: total(rows, (p) => p.comments),
+    subs: total(rows, (p) => (p.platform === "youtube" && watch?.available ? watch.videos[p.id]?.subscribersGained : undefined)), // subscribers won by the video (YouTube Analytics)
     pending: total(rows, (p) => p.pending) || 0,
   };
 }
@@ -230,7 +232,7 @@ function tableRow(r, { kid, group, kids, own, allKids }) {
     el("td", {}, el("span", { class: "chan" }, r.channels.join(", "))),
     el("td", {}, el("span", { style: `color:${STATE_COLOR[state] || "#a8a29e"}` }, r.states[0] || "—")),
     el("td", {}, r.when ? shortDate(r.when) : el("span", { class: "muted" }, translate("Not scheduled yet"))),
-    el("td", {}, figure("views")), el("td", {}, figure("likes")), el("td", {}, figure("comments")),
+    ...["views", "likes", "comments", "subs"].map((name) => el("td", { class: (r[name] === null || r[name] === undefined) && !showCumul ? "nil" : "" }, figure(name))), // "nil": no figure, left out of the phone list
     el("td", {}, el("button", { type: "button", class: "go", "aria-label": translate("See the details"), onclick: (e) => { e.stopPropagation(); selectRow(r); } }, "›")));
   lines.push(tr);
   if (group && opened) for (const k of kids) lines.push(...tableRow(k, { kid: true, kids: [], group: false, allKids: [] }));
@@ -245,6 +247,10 @@ function drawBody() {
   if (!groups.length) body.append(el("tr", {}, el("td", { colspan: COLUMNS.length + 1, class: "muted" }, tblItems.length ? "No video matches these filters." : "No video yet.")));
   const lessons = groups.length, shorts = groups.reduce((n, g) => n + (g.group ? g.allKids.length : g.row.video.format === "short" ? 1 : 0), 0);
   $("tbl-count").textContent = translate(`${lessons} lessons or videos · ${shorts} Shorts`);
+  const gone = $("tbl-deleted"); // the videos deleted on YouTube: a button only when there are some
+  gone.hidden = !deletedCount();
+  gone.setAttribute("aria-pressed", String(showDeleted));
+  gone.textContent = `${translate(showDeleted ? "Hide the deleted" : "Show the deleted")} (${deletedCount()})`;
   $("tbl-clear").hidden = !anyActive();
   drawChips();
   for (const c of COLUMNS) {
@@ -262,7 +268,7 @@ function drawChips() {
 }
 
 function redrawTable() { keepColumns(); if ($("tbl-body")) { drawBody(); drawPanel(); } }
-const WIDTHS = { title: "26%", channel: "13%", state: "11%", date: "12%", views: "14%", likes: "9%", comments: "9%" };
+const WIDTHS = { title: "22%", channel: "12%", state: "11%", date: "12%", views: "12%", likes: "8%", comments: "8%", subs: "9%" };
 
 function renderTable(items) {
   tblItems = items;
@@ -279,6 +285,7 @@ function renderTable(items) {
         el("button", { type: "button", id: "tbl-clear", class: "pill", hidden: true, onclick: () => { tbl.cond = {}; tbl.lists = {}; closeMenu(); redrawTable(); } }, "Clear the filters"),
         el("span", { id: "tbl-chips", class: "chips" }),
         el("span", { class: "grow" }),
+        el("button", { type: "button", id: "tbl-deleted", class: "tbtn", hidden: true, onclick: () => setShowDeleted(!showDeleted) }),
         el("button", { type: "button", class: "tbtn", onclick: () => { tbl.open = new Set(tblItems.map((i) => toRow(i).key)); redrawTable(); } }, "Unfold all"),
         el("button", { type: "button", class: "tbtn", onclick: () => { tbl.open.clear(); redrawTable(); } }, "Fold all"),
         el("button", { type: "button", class: "tbtn", onclick: () => setView("cards") }, "Cards")),
@@ -297,6 +304,8 @@ function selectRow(r) {
   } catch { /* the address is a convenience */ }
   drawBody();
   drawPanel();
+  // on a phone the panel sits under the list: bring it into view
+  if (window.matchMedia("(max-width:900px)").matches && $("vpanel") && !$("vpanel").hidden) $("vpanel").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 // a click on the tile of a channel keeps only its videos (a second click shows all again)
@@ -413,7 +422,7 @@ function drawPanel() {
   if (!box) return;
   const video = selectedVideo();
   box.hidden = !video;
-  const key = video ? [tbl.sel, tbl.tab, tbl.source, tbl.tab === "preview" ? "" : video.platforms.map((p) => [p.views, p.likes, p.comments, p.pending, p.delta24, p.state]).join("|")].join("#") : "none";
+  const key = video ? [tbl.sel, tbl.tab, tbl.source, video.platforms.map((p) => p.state).join(",") + (tbl.tab === "preview" ? "" : video.platforms.map((p) => [p.views, p.likes, p.comments, p.pending, p.delta24, p.state]).join("|"))].join("#") : "none";
   if (key === panelKey && box.childNodes.length) return; // same content: the player keeps playing
   panelKey = key;
   if (!video) { box.replaceChildren(); return; }
@@ -457,7 +466,8 @@ function panelPreview(video, rows) {
     el("div", { class: "pbtns" },
       video.folder ? el("button", { type: "button", class: "pbtn", onclick: (e) => guard(e.currentTarget, () => showInfo(video.folder)) }, "Video info") : null,
       youtube ? el("a", { class: "pbtn", href: youtube.url, target: "_blank", rel: "noopener" }, "Open on YouTube") : null,
-      tiktok ? el("a", { class: "pbtn tt", href: tiktok.url, target: "_blank", rel: "noopener" }, "Open on TikTok") : null), // TikTok only when the video is on TikTok
+      tiktok ? el("a", { class: "pbtn tt", href: tiktok.url, target: "_blank", rel: "noopener" }, "Open on TikTok") : null, // TikTok only when the video is on TikTok
+      removedButtons(video, rows, "pbtn")),
   ];
 }
 
@@ -469,7 +479,7 @@ function panelStats(video, rows) {
   const peak = trend ? Math.max(...trend.map((v, i) => (i ? v - trend[i - 1] : 0)), 1) : 1;
   const days = trend ? trend.slice(-12).map((v, i, all) => Math.max(0, i ? v - all[i - 1] : 0)) : [];
   return [
-    el("div", { class: "stiles" }, tile("Views", tblNum(main.views)), tile("Likes", tblNum(main.likes)),
+    el("div", { class: "stiles" }, tile("Views", tblNum(main.views)), tile("Likes", tblNum(main.likes)), tile("Subscribers gained", tblNum(w ? w.subscribersGained : null)),
       tile("Watched on average", w ? percent(w.averageViewPercentage / 100) : "—"), tile("Still there at the end", w && w.endRatio !== null && w.endRatio !== undefined ? percent(w.endRatio) : "—")),
     el("div", { class: "muted" }, trend ? "Views per day since release" : main.views === undefined ? "Scheduled: no figures yet." : "The curve needs a few days of figures."),
     el("div", { class: "pbars", "aria-hidden": "true" }, (days.length ? days : new Array(12).fill(0)).map((n) => el("span", { style: `height:${Math.max(2, Math.round((n / peak) * 100))}%` }))),

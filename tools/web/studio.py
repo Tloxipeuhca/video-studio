@@ -28,7 +28,7 @@ import reply  # noqa: E402
 import watch  # noqa: E402
 from caption import HASHTAG, limit_hashtags  # noqa: E402
 from common import (MAX_ATTEMPTS, PublishError, caption_for, entry_key, log, parse_schedule,  # noqa: E402
-                    read_json, lock_path, single_instance)
+                    now_iso, read_json, lock_path, single_instance, write_json)
 from schedule import publish_time  # noqa: E402
 from render import ACCOUNT_ID, delta_24h, hourly_views, series  # noqa: E402
 from watch import end_ratio, report_rows  # noqa: E402,F401
@@ -108,6 +108,8 @@ def visibility(platform: str, entry: dict | None, video: dict | None, meta: dict
 
     if entry:
         if platform == "youtube":
+            if entry.get("deleted"):  # removed from YouTube, the line is kept so that the publisher does not send it again
+                return out("deleted", "Deleted", "removed from YouTube")
             if not platform_ok:
                 return out("unknown", "Published", "YouTube could not be read")
             if entry.get("id"):
@@ -342,6 +344,7 @@ def build_dashboard(state: dict, history: list[dict], local: list[dict], now: da
             "unpublished": any(not published.get(p) for p in TIMER_PLATFORMS
                                if p in lv.get("targets", TIMER_PLATFORMS)),
             "format": video_format(rows, meta, lv["title"]),
+            "deleted": bool(rows) and all(r["state"] == "deleted" for r in rows),  # hidden unless "Deleted" is shown
             "platforms": rows})
     for v in orphans:
         row = platform_row(v["platform"], None, v, None)
@@ -1037,6 +1040,45 @@ class Studio:
             self._check_project_rights(json.loads(before), meta)
             write_meta(path, meta)
             return {"changed": True}
+
+    def mark_publication(self, folder: str, body: dict) -> dict:
+        """A video removed from YouTube. "delete": its line of published.json stays, marked "deleted" (the publisher
+        still skips it, the page hides it). "republish": the line goes, the publisher sends the video again at its date."""
+        platform, action = body.get("platform"), body.get("action")
+        if platform != "youtube" or action not in ("delete", "republish"):
+            raise PublishError("Unknown action.")
+        with single_instance(lock_path("publish.lock", collect.ROOT)) as got:
+            if not got:
+                raise PublishError("A publishing run is in progress: try again in a few minutes.")
+            path, meta, published = self._project(folder)
+            account = self.account(platform)
+            can_write = getattr(self._local, "can_write", None)
+            if can_write is not None and not can_write(platform, account):
+                raise PublishError(f"You may not change this video: the {platform} account \"{account}\" is read only for you.")
+            entry = published.get(platform)
+            if not entry:
+                raise PublishError("This video was never sent to this channel.")
+            state = self.state()
+            if platform in state.get("failed", []):
+                raise PublishError("YouTube could not be read: try again when the figures are back.")
+            if entry.get("id") and any(v["platform"] == platform and v["id"] == entry["id"] for v in state.get("videos", [])):
+                raise PublishError("The video is still on YouTube: delete it there first.")
+            sent = parse_date(entry.get("uploadedAt"))
+            if sent and datetime.now(timezone.utc) - sent < timedelta(minutes=30):
+                raise PublishError("Uploaded a few minutes ago: YouTube may not list it yet.")
+            log_path, key = path.with_name("published.json"), entry_key(platform, account)
+            data = read_json(log_path, {}) or {}
+            if key not in data:
+                raise PublishError("This video was never sent to this channel.")
+            if action == "delete":
+                data[key] = {**data[key], "deleted": True, "deletedAt": now_iso()}
+            else:
+                rest = {k: v for k, v in data.items() if k != key}
+                if meta.get("schedule"):
+                    check_schedule(meta["schedule"], meta, rest, body.get("confirm_past"))
+                data = rest
+            write_json(log_path, data)
+            return {"changed": True, "action": action}
 
     def update_project_json(self, folder: str, changes: dict) -> dict:
         """Whole publish.json typed on the page. "version" is the one that was displayed."""
