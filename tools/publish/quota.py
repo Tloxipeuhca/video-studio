@@ -97,6 +97,11 @@ def status(now: datetime | None = None, path: Path = FILE) -> dict:
             "main": sorted(by_method.items(), key=lambda kv: -kv[1])[:5], "estimate": True}
 
 
+def enough(units: int, now: datetime | None = None, path: Path | None = None) -> bool:
+    """True when `units` still fit in today's estimate (a day already refused for quota is never enough)."""
+    return status(now, path or FILE)["left"] >= units
+
+
 # ------------------------------------------------------------------ googleapiclient hook
 def request_class(account: str | None):
     from googleapiclient.errors import HttpError

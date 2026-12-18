@@ -18,12 +18,13 @@ import re
 from pathlib import Path
 
 import accounts
+import quota
+import rules
 import youtube
 from common import ROOT, PublishError, die, load_meta, log, published_entry, read_json, video_for, write_json
 
 P = "captions"
 YOUTUBE_CODES = {"zh": "zh-Hans"}
-SENT_AT_ONCE = ("fr", "en")  # besides the language of the video
 QUEUE = "captions_queue.json"  # {account: [languages still to send]}, beside publish.json
 
 
@@ -64,7 +65,7 @@ def set_queue(folder: Path, account: str, languages: list[str]) -> None:
 
 
 def send(video: Path, account: str, *, dry_run: bool = False, replace: bool = False,
-         everything: bool = False) -> int:
+         everything: bool = False, force: bool = False, guard: bool = True) -> int:
     """Sends the tracks due now, queues the others. Returns the number of translations refused."""
     meta = load_meta(video)
     entry = published_entry(video, "youtube", account)
@@ -77,11 +78,20 @@ def send(video: Path, account: str, *, dry_run: bool = False, replace: bool = Fa
     youtube._check_channel(svc, account)
     listed = svc.captions().list(part="snippet", videoId=entry["id"]).execute().get("items") or []
     there = {c["snippet"]["language"]: c["id"] for c in listed if c["snippet"]["trackKind"] == "standard"}
-    at_once = {meta.get("language", "fr"), *SENT_AT_ONCE}
+    at_once = {meta.get("language", "fr"), *rules.section("captions")["sent_at_once"]}
     # noted before sending: what a failure (quota reached) leaves behind goes out with the queue
     missing = [language for language, _ in found if language not in there]
     if not dry_run:
         set_queue(video.parent.parent, account, missing)
+
+    if guard and not force and not dry_run and (replace or everything):
+        # --replace / --all skip the queue: say what it costs and refuse when today's quota cannot pay it
+        cost = sum(quota.cost_of("youtube.captions.update" if language in there else "youtube.captions.insert")
+                   for language, _ in found if replace or language not in there)
+        if not quota.enough(cost, path=quota.FILE):
+            left = quota.status(path=quota.FILE)["left"]
+            raise PublishError(f"Sending every track now costs {cost} units and about {left} are left today: "
+                               "let the queue send the translations (nightly timer), or add --force.")
 
     from googleapiclient.errors import HttpError
     from googleapiclient.http import MediaFileUpload
@@ -121,7 +131,7 @@ def send_pending(videos_dir: Path = ROOT / "videos") -> int:
             try:
                 video = video_for(path.parent)
                 if queued(path.parent, account):
-                    send(video, account, everything=True)
+                    send(video, account, everything=True, guard=False)
             except Exception as exc:  # noqa: BLE001 - one video must not hold back the others
                 if "quotaExceeded" in str(exc):
                     log(P, "Daily quota reached: the rest goes tomorrow.")
@@ -138,6 +148,7 @@ def main() -> None:
     ap.add_argument("--all", action="store_true", help="send every language now")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--replace", action="store_true", help="send again the tracks already there")
+    ap.add_argument("--force", action="store_true", help="send even when the quota left cannot pay for it")
     a = ap.parse_args()
     if a.pending:
         raise SystemExit(1 if send_pending() else 0)
@@ -145,7 +156,7 @@ def main() -> None:
         ap.error("video folder required (or --pending)")
     try:
         video = video_for(a.video)
-        refused = sum(send(video, account, dry_run=a.dry_run, replace=a.replace, everything=a.all)
+        refused = sum(send(video, account, dry_run=a.dry_run, replace=a.replace, everything=a.all, force=a.force)
                       for _, account in accounts.targets(load_meta(video), ["youtube"], {}))
     except PublishError as e:
         die(f"[{P}] ERROR: {e}")

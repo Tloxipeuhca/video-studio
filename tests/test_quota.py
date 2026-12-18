@@ -35,3 +35,13 @@ def test_sum_of_today_only_and_used_up(tmp_path):
     quota.record("youtube.captions.insert", "fr", refused=True, path=path)
     state = quota.status(path=path)
     assert state["exhausted"] and state["left"] == 0 and state["counted"] == 51
+
+
+def test_enough_units_left(tmp_path):
+    path = tmp_path / "q.jsonl"
+    for _ in range(24):
+        quota.record("youtube.captions.insert", "fr", path=path)  # 9,600 units
+    assert quota.enough(400, path=path)
+    assert not quota.enough(401, path=path)
+    quota.record("youtube.captions.insert", "fr", refused=True, path=path)
+    assert not quota.enough(1, path=path)  # a refused day is used up
